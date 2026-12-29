@@ -1,6 +1,13 @@
 import Papa from 'papaparse'
 import { z } from 'zod'
-import { stockKey, stockSchema, visible, type Stock } from '../src/domain/market'
+import {
+  marketSchema,
+  type Market,
+  stockKey,
+  stockSchema,
+  visible,
+  type Stock,
+} from '../src/domain/market'
 import type { DB } from './db'
 import type { FastifyInstance } from 'fastify'
 
@@ -44,6 +51,10 @@ export function importStock(
   const past = new Map(previous.map((row) => [stockKey(row), row]))
   const errors: string[] = []
   for (const [i, raw] of data.data.entries()) {
+    for (const col of ['brand', 'productCode', 'waistRange', 'chestRange', 'hipsRange'])
+      if (!raw[col]?.trim()) delete raw[col]
+    if (!raw.country?.trim()) delete raw.country
+    if (!raw.region?.trim()) delete raw.region
     const parsed = stockSchema.safeParse(raw)
     const line = 'Row ' + (i + 2) + '. '
     if (!parsed.success) {
@@ -147,26 +158,45 @@ export async function updateFeed(db: DB, feed: Feed, prev?: Feed) {
 }
 export async function shopFeed(app: FastifyInstance, db: DB) {
   await createFeeds(db)
-  app.get('/api/stock', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async () => {
-    const time = Date.now()
-    const records = await db.read<{ payload: string }>('SELECT payload FROM campaigns')
-    const rows = records.flatMap(({ payload }) => {
-      const f: Feed = JSON.parse(payload),
-        c = f.campaign
-      if (
-        !c.enabled ||
-        Date.parse(c.start) > time ||
-        Date.parse(c.end) <= time ||
-        report(c, f.events).remaining < c.fee
-      )
-        return []
-      return f.rows
-        .filter((r) => visible(r, time))
-        .map((r) => ({
-          ...r,
-          expires: new Date(Math.min(Date.parse(r.expires), Date.parse(c.end))).toISOString(),
-        }))
-    })
-    return { rows }
-  })
+  app.get(
+    '/api/stock',
+    { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      const query = marketSchema.partial().strict().safeParse(req.query)
+      if (!query.success) return reply.code(400).send({ error: 'Invalid market' })
+      // Older clients only understand AZN and request the unqualified endpoint.
+      const { country = 'AZ', region, currency } = query.data
+      const prices = currency ?? (query.data.country ? undefined : 'AZN')
+      const markets = new Map<string, Market>()
+      const time = Date.now()
+      const records = await db.read<{ payload: string }>('SELECT payload FROM campaigns')
+      const rows = records.flatMap(({ payload }) => {
+        const f: Feed = JSON.parse(payload),
+          c = f.campaign
+        if (
+          !c.enabled ||
+          Date.parse(c.start) > time ||
+          Date.parse(c.end) <= time ||
+          report(c, f.events).remaining < c.fee
+        )
+          return []
+        return f.rows
+          .filter((r) => {
+            if (!visible(r, time)) return false
+            const market = { country: r.country ?? 'AZ', region: r.region, currency: r.currency }
+            markets.set(JSON.stringify(market), market)
+            return (
+              market.country === country &&
+              (!prices || prices === r.currency) &&
+              (!region || region.toLowerCase() === r.region?.toLowerCase())
+            )
+          })
+          .map((r) => ({
+            ...r,
+            expires: new Date(Math.min(Date.parse(r.expires), Date.parse(c.end))).toISOString(),
+          }))
+      })
+      return { rows, markets: [...markets.values()] }
+    },
+  )
 }

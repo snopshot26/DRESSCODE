@@ -1,3 +1,5 @@
+import { privateBox, type Envelope } from '../domain/envelope'
+import { openBox, wrap } from './private'
 import { timeout } from './timeout'
 import { Capacitor, CapacitorHttp } from '@capacitor/core'
 import { rollDay, uid, vaultSchema, type Vault } from '../domain/model'
@@ -64,7 +66,11 @@ export async function api<T>(path: string, method = 'GET', body?: object, owner?
     ...(body ? { 'content-type': 'application/json' } : {}),
   }
   const url = endpoint + '/api/' + path
-  if (body && JSON.stringify(body).length > 35 * 1024 * 1024)
+  if (
+    body &&
+    JSON.stringify(body).length >
+      (path === 'vault' && 'vault' in body && privateBox(body.vault) ? 50 : 35) * 1024 * 1024
+  )
     throw new ApiError(413, 'This backup is too large to sync. Download it from the data section.')
   try {
     let status: number, data
@@ -76,7 +82,7 @@ export async function api<T>(path: string, method = 'GET', body?: object, owner?
         data: body,
         responseType: 'json',
         connectTimeout: 10000,
-        readTimeout: 30000,
+        readTimeout: path === 'tryon' ? 90000 : 30000,
         disableRedirects: true,
       })
       status = r.status
@@ -89,7 +95,7 @@ export async function api<T>(path: string, method = 'GET', body?: object, owner?
         cache: 'no-store',
         redirect: 'error',
         body: body ? JSON.stringify(body) : undefined,
-        signal: timeout(30000),
+        signal: timeout(path === 'tryon' ? 90000 : 30000),
       })
       status = r.status
       if (!r.headers.get('content-type')?.includes('application/json'))
@@ -104,28 +110,51 @@ export async function api<T>(path: string, method = 'GET', body?: object, owner?
     throw new ApiError(0, 'Couldn’t reach the server. Check your connection and try again.')
   }
 }
-export type Remote = { id: string; login: string; revision: number; vault: Vault }
-export const remoteCache = (r: Remote): Cache => ({
+export type Remote = { id: string; login: string; revision: number; vault: Vault | Envelope }
+export const remoteCache = async (r: Remote): Promise<Cache> => ({
+  encrypted: privateBox(r.vault) || undefined,
   key: r.id,
   login: r.login,
   revision: r.revision,
-  vault: rollDay(vaultSchema.parse(r.vault)),
+  vault: rollDay(
+    vaultSchema.parse(privateBox(r.vault) ? await openBox(r.id, 'sync', r.vault) : r.vault),
+  ),
   stamp: uid(),
   dirty: false,
 })
 export async function send(c: Cache) {
   if (c.missingPhotos?.length) throw new ApiError(409, 'Some photos are missing from this backup.')
-  return api<{ revision: number }>(
-    'vault',
-    'PUT',
-    { revision: c.revision, vault: forDisk(c.vault) },
-    c.key,
-  )
+  const value = forDisk(c.vault)
+  try {
+    return await api<{ revision: number }>(
+      'vault',
+      'PUT',
+      {
+        revision: c.revision,
+        vault: c.encrypted ? await wrap(c.key, 'sync', value) : value,
+      },
+      c.key,
+    )
+  } catch (error) {
+    if (!c.encrypted || !(error instanceof ApiError) || error.code !== 409) throw error
+    // A retry has a fresh nonce even if only the acknowledgement was lost.
+    const r = await api<Remote>('vault', 'GET', undefined, c.key)
+    if (
+      r.id === c.key &&
+      r.revision === c.revision + 1 &&
+      privateBox(r.vault) &&
+      JSON.stringify(await openBox(r.id, 'sync', r.vault)) === JSON.stringify(value)
+    )
+      return { revision: r.revision }
+    throw error
+  }
 }
-export async function fetchRemote(c: Pick<Cache, 'key'>) {
+export async function fetchRemote(c: Pick<Cache, 'key' | 'encrypted'>) {
   const r = await api<Remote>('vault', 'GET', undefined, c.key)
   if (r.id !== c.key) throw new ApiError(409, 'Refresh the page to switch accounts.')
-  return remoteCache(r)
+  const remote = await remoteCache(r)
+  if (c.encrypted && !remote.encrypted) return { ...remote, encrypted: true, dirty: true }
+  return remote
 }
 export function combine(local: Vault, remote: Vault) {
   if (!remote.items.length && !remote.saved.length && !remote.diary.length) return forDisk(local)

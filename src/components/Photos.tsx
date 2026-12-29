@@ -16,7 +16,7 @@ import { type Garment, colors, itemCount, slots, track, uid } from '../domain/mo
 import { matchWanted } from '../domain/requests'
 import { resetSelection } from '../domain/decisions'
 import { initial, type Crop } from '../vision/types'
-import { suggestedName } from '../domain/catalog'
+import { byAsset, suggestedName } from '../domain/catalog'
 import { chooseType, templateFor } from '../vision/suggestions'
 import { decode, Vision } from '../vision/process'
 import { useApp } from './controller'
@@ -156,6 +156,55 @@ function DraftEditor({
         {!row.checked && (
           <PhotoOptions row={row} choose={(key) => set(chooseType(item, key))} number={number} />
         )}
+        {item.asset && byAsset[item.asset] && (
+          <p className="intro">
+            Check these category hints against the label.{' '}
+            {(
+              {
+                jeans: 'Denim',
+                denim: 'Denim',
+                coat: 'Wool',
+                bomber: 'Suede',
+                shorts: 'Linen',
+                tee: 'Cotton',
+                skirt: 'Satin',
+                loafers: 'Leather',
+              } as Record<string, string>
+            )[item.asset] ?? 'Material unknown'}{' '}
+            · {byAsset[item.asset].fit === 'loose' ? 'relaxed' : byAsset[item.asset].fit} cut ·{' '}
+            {item.warmth >= 3 ? 'cold weather' : item.warmth <= 1 ? 'warm weather' : 'mid-season'} ·{' '}
+            {item.formal >= 3 ? 'dressy' : item.formal < 2 ? 'casual' : 'smart casual'}. Verify the
+            fabric and fit manually.
+          </p>
+        )}
+        {row.palette && row.palette.length > 1 && (
+          <div className="field">
+            Colors detected in this photo
+            <div className="chips">
+              {row.palette.map((c) => (
+                <button
+                  key={c}
+                  aria-pressed={item.color === c}
+                  onClick={() => set({ ...item, color: c })}
+                >
+                  <span
+                    aria-hidden
+                    style={{
+                      background: colors[c][1],
+                      width: 16,
+                      height: 16,
+                      borderRadius: '50%',
+                      display: 'inline-block',
+                      marginRight: 5,
+                      border: '1px solid #aaa',
+                    }}
+                  />
+                  {colors[c][0]}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <GarmentForm item={item} setItem={set} />
       </div>
       <div className="drawer-footer">
@@ -196,6 +245,7 @@ export default function Photos({
     camera = useRef<HTMLInputElement>(null)
   const instance = useRef<Vision | undefined>(undefined)
   const active = useRef<string | undefined>(undefined)
+  const [archiveOnly, setArchiveOnly] = useState(false)
   const taken = rows.filter((r) => !r.parent && r.selected && r.draft?.name)
   const running = rows.some((r) => !!r.progress)
   const current = rows.find((r) => r.id === editing)
@@ -271,6 +321,7 @@ export default function Photos({
           options: result.options,
           ambiguous: result.ambiguous && !duplicate && result.candidates.length < 2,
           candidates: result.candidates,
+          palette: result.palette,
           cutout: result.masked ? result.item.photo : undefined,
           warning: duplicate
             ? 'A similar photo already exists. Check before adding this one.'
@@ -341,8 +392,12 @@ export default function Photos({
         warn('Couldn’t open the camera or photo library. Check permissions and choose a file manually.')
     }
   }
-  async function commit() {
-    const items = taken.map((r) => groupedItem(r, rows))
+  async function commit(style = false) {
+    if (!taken.length || (archiveOnly && style)) return
+    const items = taken.map((r) => {
+      const item = groupedItem(r, rows)
+      return archiveOnly ? { ...item, status: 'archive' as const } : item
+    })
     const committed = rows.filter(
       (x) => taken.includes(x) || (!!x.parent && items.some((i) => i.id === x.parent)),
     )
@@ -358,7 +413,12 @@ export default function Photos({
             {
               ...s,
               items: [...items, ...s.items],
-              day: matchWanted(resetSelection(s.day), [...items, ...s.items]),
+              day: archiveOnly
+                ? s.day
+                : matchWanted(
+                    { ...resetSelection(s.day), ...(style ? { pinned: [items[0].id] } : {}) },
+                    [...items, ...s.items],
+                  ),
             },
             'photo_reviewed',
             {
@@ -378,8 +438,8 @@ export default function Photos({
       if (keep) void writeDrafts(owner, []).catch(() => {})
       if (returnToPicker) close()
       else {
-        go('closet')
-        notify('Added to wardrobe · ' + itemCount(items.length))
+        go(style ? 'today' : 'closet')
+        notify((archiveOnly ? 'Saved to Archive · ' : 'Added to wardrobe · ') + itemCount(items.length))
       }
     } else {
       set((all) => all.filter((r) => !committed.includes(r)))
@@ -687,19 +747,48 @@ export default function Photos({
           )}
         </div>
         {rows.length > 0 && (
-          <div className="drawer-footer stack">
+          <div className="drawer-footer stack photo-permission">
+            {!onCheck && (
+              <>
+                {!returnToPicker && (
+                  <Switch title="Save to archive only" on={archiveOnly} change={setArchiveOnly} />
+                )}
+                <p className="muted" aria-live="polite">
+                  {archiveOnly
+                    ? 'Excluded from new suggestions until you restore from Archive.'
+                    : 'Adding selected items lets Dress Code use them in future outfits.'}{' '}
+                  {owner === 'guest'
+                    ? 'Items and photos stay on this device.'
+                    : 'Items and photos sync to your account.'}
+                </p>
+              </>
+            )}
             <button
               className="primary"
               disabled={running || !taken.length || session.saving}
-              onClick={commit}
+              onClick={() => commit()}
             >
               {onCheck
                 ? 'Compare with wardrobe'
                 : taken.length
-                  ? 'Add to wardrobe · ' + itemCount(taken.length)
+                  ? (archiveOnly ? 'Save to archive · ' : 'Add to wardrobe · ') + itemCount(taken.length)
                   : 'Choose items'}{' '}
               <Check size={20} />
             </button>
+            {!onCheck &&
+              !returnToPicker &&
+              !archiveOnly &&
+              taken.length === 1 &&
+              rows.every((x) => x === taken[0] || x.parent === taken[0].draft?.id) &&
+              !v.day.pinned.length && (
+                <button
+                  className="outline"
+                  disabled={running || session.saving}
+                  onClick={() => commit(true)}
+                >
+                  Save and style this item
+                </button>
+              )}
           </div>
         )}
       </SheetFrame>

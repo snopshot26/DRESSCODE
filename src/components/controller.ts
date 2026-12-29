@@ -6,6 +6,7 @@ import type { SizeChartProps } from './SizeChart'
 import type { Patch, Session } from '../storage/session'
 export type Tab = 'ideas' | 'map' | 'today' | 'closet' | 'looks' | 'profile'
 export type Sheet =
+  | { kind: 'fitting'; pieces: Garment[] }
   | { kind: 'pick'; initial?: string[]; saveAs?: string }
   | { kind: 'photo'; restored?: Blob[]; returnToPicker?: boolean; onCheck?: (item: Garment) => void }
   | { kind: 'manual'; item?: Garment; returnToPicker?: boolean; onCheck?: (item: Garment) => void }
@@ -26,7 +27,12 @@ export type Sheet =
   | { kind: 'look'; look: Look | Wear }
   | { kind: 'wardrobeItem'; id: string }
   | { kind: 'worn'; id: string }
-  | { kind: 'shop'; candidate?: Garment; anchor?: string }
+  | {
+      kind: 'shop'
+      market?: { country: string; region: string; city: string }
+      candidate?: Garment
+      anchor?: string
+    }
   | { kind: 'compose'; initial?: string[] }
   | { kind: 'account' }
   | { kind: 'preferences' }

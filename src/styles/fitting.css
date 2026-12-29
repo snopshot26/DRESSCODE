@@ -1,0 +1,177 @@
+.dc-eyebrow {
+  font-size: 0.8rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--wine);
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 14px;
+}
+.dc-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.dc-fields .field,
+.dc-fields select,
+.dc-fitting > div,
+.dc-region select {
+  min-width: 0;
+  max-width: 100%;
+}
+.dc-region.page {
+  padding-bottom: 8px;
+}
+.dc-local {
+  max-width: 620px;
+  padding: 32px 0;
+}
+.dc-local p,
+.dc-note {
+  color: var(--muted);
+  line-height: 1.6;
+  font-size: 0.9rem;
+  margin: 12px 0;
+}
+.dc-local .primary,
+.dc-local .outline {
+  display: flex;
+  width: 100%;
+  margin: 12px 0;
+  justify-content: center;
+  text-decoration: none;
+}
+.dc-fitting {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 28px;
+}
+.dc-stage {
+  width: 100%;
+  height: clamp(290px, 52dvh, 530px);
+  position: relative;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 36%, #fffbf2, #e6dfd1);
+  border-radius: 16px;
+  margin: 16px auto;
+}
+.dc-stage canvas {
+  display: block;
+}
+.dc-photo {
+  width: min(100%, clamp(218px, 39dvh, 398px));
+  height: auto;
+  aspect-ratio: 3/4;
+}
+.dc-back {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+  object-fit: contain;
+}
+.dc-layer {
+  background: none;
+  position: absolute;
+  border: 0;
+  padding: 0;
+  touch-action: none;
+  cursor: move;
+  transform: translate(-50%, -50%);
+}
+.dc-layer[aria-pressed='true'] {
+  outline: 1px dashed var(--wine);
+}
+.dc-layer img,
+.dc-layer canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+}
+.dc-range,
+.dc-piece,
+.dc-piece button {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+}
+.dc-range {
+  font-size: 0.85rem;
+  justify-content: space-between;
+  padding: 6px 0;
+  font-variant-numeric: tabular-nums;
+}
+.dc-range input {
+  accent-color: var(--wine);
+  flex: 1;
+  min-width: 50px;
+  width: 60%;
+}
+.dc-piece {
+  border-bottom: 1px solid var(--line);
+  justify-content: space-between;
+}
+.dc-piece button {
+  padding: 9px 2px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.dc-piece button[aria-pressed='true'] {
+  color: var(--wine);
+  font-weight: 800;
+}
+.dc-piece img,
+.dc-piece canvas {
+  width: 44px;
+  height: 48px;
+  object-fit: contain;
+}
+.dc-try {
+  order: 8;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--wine);
+  font-weight: 750;
+  min-height: 42px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+@media (max-width: 680px) {
+  .dc-fitting,
+  .dc-fields {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .dc-fields label.field {
+    margin: 0;
+  }
+  .dc-stage:not(.dc-photo) {
+    height: clamp(260px, 44dvh, 395px);
+  }
+  .dc-photo {
+    width: min(100%, clamp(195px, 33dvh, 296px));
+  }
+}
+.drawer-footer.photo-permission {
+  gap: 8px;
+}
+.photo-permission .row {
+  padding: 4px 0;
+  min-height: 40px;
+}
+.photo-permission p,
+.archive-note p {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+.archive-note {
+  margin-bottom: 16px;
+}

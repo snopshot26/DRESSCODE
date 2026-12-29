@@ -1,5 +1,6 @@
 import { connected, onReconnect } from './connection'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { forgetKey, startPrivacy } from './private'
 import { expireWeather, rollDay, uid, vaultSchema, type Vault } from '../domain/model'
 import {
   type Cache,
@@ -46,6 +47,7 @@ async function finishLogout() {
 }
 export function useSession() {
   const [cache, set] = useState<Cache>()
+  const [verifiedOwner, verified] = useState<string>()
   const current = useRef<Cache | undefined>(undefined)
   const [limit, setLimit] = useState('')
   const [firstWrite, setFirstWrite] = useState(false)
@@ -231,15 +233,15 @@ export function useSession() {
           } else commit(remote)
         } else if (initial.dirty) {
           if (resolve === 'local') {
-            const user = await api<Remote>('session', 'GET', undefined, initial.key)
-            if (user.id !== initial.key) throw new ApiError(401, 'Sign in again.')
-            draft = { ...initial, revision: user.revision }
+            const user = await fetchRemote(initial)
+            draft = { ...initial, encrypted: user.encrypted, revision: user.revision }
           }
           const { revision } = await send(draft)
           const latest = current.current
           if (latest?.key === initial.key)
             commit({
               ...latest,
+              encrypted: latest.encrypted || draft.encrypted,
               revision,
               dirty: latest.stamp !== initial.stamp,
               edits:
@@ -361,6 +363,7 @@ export function useSession() {
     login: string,
     password: string,
     move: boolean,
+    invite?: string,
   ) {
     if (busy.current) throw Error('Sync is still in progress.')
     const previous = current.current!
@@ -373,7 +376,19 @@ export function useSession() {
       if (issue) throw Error(issue)
     }
     if (previous.key === 'guest') await finishLogout()
-    const result = remoteCache(await api<Remote>(kind, 'POST', { login, password }))
+    const first = await api<Remote | import('./verify').Challenge>(kind, 'POST', {
+      login,
+      password,
+      invite: kind === 'register' ? invite : undefined,
+    })
+    const authenticated =
+      'ticket' in first
+        ? await (await import('./verify')).respond<Remote>(kind, { login, password }, first)
+        : first
+    const result = await remoteCache(authenticated).catch(async (err) => {
+      await api('logout', 'POST', undefined, authenticated.id).catch(() => {})
+      throw err
+    })
     if (previous.key !== 'guest') {
       if (result.key !== previous.key) {
         await api('logout', 'POST')
@@ -397,6 +412,7 @@ export function useSession() {
       result.dirty = true
     }
     await switchCache(result, latest, move)
+    verified('ticket' in first ? result.key : undefined)
     setSync('idle')
     setMsg('')
     adopt(result)
@@ -406,10 +422,13 @@ export function useSession() {
     if (busy.current) throw Error('Wait for the sync to finish.')
     const latest = current.current!
     await queue.current
-    if (password !== undefined) await api('account', 'DELETE', { password }, latest.key)
+    if (password !== undefined)
+      await (await import('./verify')).sensitive('account', 'DELETE', { password }, latest.key)
     else if (offline) localStorage.setItem(logoutKey(), latest.key)
     else await api('logout', 'POST', undefined, latest.key)
     await switchCache(emptyCache(), latest)
+    forgetKey(latest.key)
+    verified(undefined)
     adopt(await loadCache())
     setSync('idle')
     setMsg('')
@@ -426,8 +445,33 @@ export function useSession() {
     adopt(emptyCache())
     broadcast()
   }
+  async function enablePrivacy(password: string) {
+    const value = current.current
+    if (
+      !value ||
+      value.encrypted ||
+      value.missingPhotos?.length ||
+      saving ||
+      problem ||
+      value.dirty ||
+      busy.current ||
+      sync !== 'idle'
+    )
+      throw Error('Finish syncing and try again.')
+    await startPrivacy(value.key, password)
+    if (value !== current.current || busy.current) {
+      forgetKey(value.key)
+      throw Error('Please try again after syncing.')
+    }
+    commit({ ...value, encrypted: true, dirty: value.key !== 'guest' })
+    await queue.current
+    if (failure.current) throw Error(failure.current)
+    if (value.key !== 'guest') await synchronize()
+  }
   return {
+    enablePrivacy,
     cache,
+    verifiedOwner,
     patch,
     limit,
     setLimit,

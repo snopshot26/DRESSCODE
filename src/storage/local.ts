@@ -1,3 +1,5 @@
+import { openBox, wrap, unlocked, unwrapBox } from './private'
+import { privateBox, type Envelope } from '../domain/envelope'
 import { openDB, unwrap, type DBSchema, type IDBPTransaction } from 'idb'
 import {
   fresh,
@@ -11,6 +13,7 @@ import {
 import type { LocalEdits } from './changes'
 
 export type Cache = {
+  encrypted?: boolean
   edits?: LocalEdits
   key: string
   vault: Vault
@@ -30,7 +33,7 @@ export type StoredDraft = {
   options?: string[]
   ambiguous?: boolean
 }
-type Shelf = Cache & { pictures?: string[] }
+type Shelf = Cache & { box?: Envelope; pictures?: string[] }
 type Reference = { chunks: number; length: number }
 type Bucket = 'data' | 'photo' | 'draft'
 type Address = [string, Bucket, string]
@@ -169,6 +172,12 @@ export async function loadCache() {
   try {
     const cached = await readShelf(tx, key)
     if (!cached) return emptyCache()
+    if (cached.box) {
+      await tx.done
+      const local = await openBox<Cache>(key, 'cache', cached.box)
+      if (local.key !== key || local.stamp !== cached.stamp) throw new DamagedShelf(key)
+      return { ...local, encrypted: true, vault: rollDay(vaultSchema.parse(local.vault)) }
+    }
     const { pictures, ...entry } = cached
     const missing: string[] = []
     if (pictures?.length) {
@@ -229,7 +238,39 @@ function eraseOwner(tx: Write, key: string) {
     tx.objectStore('parts').delete(IDBKeyRange.bound([key, ''], [key, '\uffff'])),
   ]
 }
-async function writeShelf(tx: Write, value: Cache, prev?: Cache, legacy = false) {
+async function packed(value: Cache) {
+  if (value.encrypted) return wrap(value.key, 'cache', { ...value, vault: forDisk(value.vault) })
+}
+async function draftSnapshot(tx: Read | Write, owner: string) {
+  const entry = await tx.objectStore('drafts').get(owner)
+  if (!entry) return
+  return {
+    expires: entry.expires,
+    text: 'chunks' in entry ? await join(tx, [owner, 'draft', ''], entry) : JSON.stringify(entry.queue),
+  }
+}
+async function writeShelf(
+  tx: Write,
+  value: Cache,
+  prev?: Cache,
+  legacy = false,
+  box?: Envelope,
+  draft?: { expires: number; text: string },
+) {
+  if (box) {
+    const writes: Promise<unknown>[] = []
+    if (!prev?.encrypted) await Promise.all(eraseOwner(tx, value.key))
+    if (draft) {
+      const ref = split(tx, [value.key, 'draft', ''], draft.text, writes)
+      writes.push(tx.objectStore('drafts').put({ expires: draft.expires, ...ref }, value.key))
+    }
+    const header = { key: value.key, stamp: value.stamp, vault: { locked: true }, box }
+    const ref = split(tx, [value.key, 'data', ''], JSON.stringify(header), writes)
+    writes.push(tx.objectStore('data').put({ ...ref, stamp: value.stamp }, value.key))
+    writes.push(tx.objectStore('meta').put(uid(), 'generation'))
+    await Promise.all([...writes, tx.done])
+    return
+  }
   const { missingPhotos, ...cache } = value
   const disk = forDisk(cache.vault)
   const pictures: string[] = []
@@ -286,16 +327,36 @@ async function checkedWrite(previous: Cache) {
 }
 export async function putCache(value: Cache, previous: Cache) {
   if (value.key !== previous.key) throw new StaleTab()
+  if (previous.encrypted && !value.encrypted)
+    throw Error('Cannot replace a private cache with plaintext.')
+  const box = await packed(value)
+  // Web Crypto cannot run inside an IndexedDB transaction. Compare the source
+  // again under the write lock before replacing any plaintext draft chunks.
+  const migrate = box && !previous.encrypted
+  const before = migrate
+    ? await draftSnapshot((await db()).transaction(stores, 'readonly'), value.key)
+    : undefined
+  let draft
+  if (before && before.expires > Date.now()) {
+    const data = JSON.parse(before.text)
+    const sealed = privateBox(data) ? data : await wrap(value.key, 'draft', data)
+    draft = { expires: before.expires, text: JSON.stringify(sealed) }
+  }
   const { tx, legacy } = await checkedWrite(previous)
-  await writeShelf(tx, value, previous, legacy)
+  if (migrate) {
+    const latest = await draftSnapshot(tx, value.key)
+    if (latest?.expires !== before?.expires || latest?.text !== before?.text) throw new StaleTab()
+  }
+  await writeShelf(tx, value, previous, legacy, box, draft)
 }
 export async function switchCache(next: Cache, previous: Cache, moveGuest = false) {
+  const box = await packed(next)
   const { tx } = await checkedWrite(previous)
   if (previous.key !== 'guest' || moveGuest) await Promise.all(eraseOwner(tx, previous.key))
   await tx.objectStore('meta').put(next.key, 'account')
   if (next.key !== 'guest') {
     await Promise.all(eraseOwner(tx, next.key))
-    await writeShelf(tx, next)
+    await writeShelf(tx, next, undefined, false, box)
   } else await Promise.all([tx.objectStore('meta').put(uid(), 'generation'), tx.done])
 }
 export async function clearAll() {
@@ -311,6 +372,7 @@ export async function clearAll() {
 // confirmation. A second tab may have repaired the record in the meantime.
 export async function recoverShelf(next: Cache) {
   const valid = vaultSchema.parse(next.vault)
+  const box = await packed(next)
   // Some old WebViews abort even a handled read of an unavailable blob.
   // Verify in a read-only snapshot, then compare ownership and the generation
   // in an independent write transaction before doing any replacement.
@@ -325,7 +387,7 @@ export async function recoverShelf(next: Cache) {
   let damaged: boolean
   try {
     const original = await readShelf(check, owner)
-    damaged = !!original && !vaultSchema.safeParse(original.vault).success
+    damaged = !!original && !original.box && !vaultSchema.safeParse(original.vault).success
   } catch (e) {
     if (!(e instanceof DamagedShelf || e instanceof SyntaxError)) throw e
     damaged = true
@@ -339,7 +401,7 @@ export async function recoverShelf(next: Cache) {
   ])
   if ((account ?? 'guest') !== owner || current !== before) throw new StaleTab()
   await Promise.all(eraseOwner(tx, owner))
-  await writeShelf(tx, { ...next, vault: valid })
+  await writeShelf(tx, { ...next, vault: valid }, undefined, false, box)
 }
 
 async function cleanDrafts() {
@@ -361,15 +423,19 @@ export async function loadDrafts(owner: string) {
   if (!saved || saved.expires <= Date.now()) return []
   const list: StoredDraft[] =
     'chunks' in saved ? JSON.parse(await join(tx, [owner, 'draft', ''], saved)) : saved.queue
-  return list.slice(0, 12).filter((x) => x.draft.photo && garmentSchema.safeParse(x.draft).success)
+  const queue = privateBox(list) ? await unwrapBox<StoredDraft[]>(owner, 'draft', list) : list
+  return queue.slice(0, 12).filter((x) => x.draft.photo && garmentSchema.safeParse(x.draft).success)
 }
 export async function writeDrafts(owner: string, queue: StoredDraft[]) {
+  const payload = queue.length && unlocked(owner) ? await wrap(owner, 'draft', queue) : queue
   const tx = await write()
   if (((await tx.objectStore('meta').get('account')) ?? 'guest') !== owner) throw new StaleTab()
   const store = tx.objectStore('drafts')
   const writes: Promise<unknown>[] = []
   if (queue.length) {
-    const ref = split(tx, [owner, 'draft', ''], JSON.stringify(queue), writes)
+    const shelf = await readShelf(tx, owner)
+    if (shelf?.box && !privateBox(payload)) throw new StaleTab()
+    const ref = split(tx, [owner, 'draft', ''], JSON.stringify(payload), writes)
     writes.push(store.put({ expires: Date.now() + 86400000, ...ref }, owner))
   } else {
     writes.push(store.delete(owner))

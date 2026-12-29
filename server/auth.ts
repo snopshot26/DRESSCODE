@@ -1,8 +1,11 @@
+import { protections, seal, unseal, storageKey } from './protection'
 import { randomBytes, scrypt, timingSafeEqual, createHash, randomUUID } from 'node:crypto'
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import { z } from 'zod'
 import { imageSize } from 'image-size'
 import { erase } from './erasure'
+import { alertLogin, registerGate } from './operations'
+import { privateBox, sealed } from '../src/domain/envelope'
 import { fresh, vaultSchema, type Vault } from '../src/domain/model'
 import type { Account, Credentials, DB } from './db'
 
@@ -62,7 +65,13 @@ function checkPhotos(v: Vault) {
   }
 }
 
-export function accounts(app: FastifyInstance, db: DB, secure: boolean, erasureLog?: string) {
+export function accounts(app: FastifyInstance, db: DB, origin?: string, erasureLog?: string) {
+  const secure = !!origin?.startsWith('https://')
+  const key = storageKey()
+  const guard = protections(app, db, origin, identify, matches, async (pw) => {
+    const salt = randomBytes(16).toString('hex')
+    return salt + ':' + (await derive(pw, salt)).toString('hex')
+  })
   const opts = { path: '/', httpOnly: true, secure, sameSite: 'strict' as const }
   const limit = { config: { rateLimit: { max: 12, timeWindow: '1 minute' } } }
   async function issue(req: FastifyRequest, reply: FastifyReply, id: string) {
@@ -78,6 +87,7 @@ export function accounts(app: FastifyInstance, db: DB, secure: boolean, erasureL
       id,
       Date.now() + ttl * 1000,
     )
+    await guard.signIn(id, req, tokenHash(token))
     reply.setCookie(cookie, token, { ...opts, maxAge: ttl })
   }
   async function identify(req: FastifyRequest, scope = true) {
@@ -100,39 +110,50 @@ export function accounts(app: FastifyInstance, db: DB, secure: boolean, erasureL
       throw new RequestError(409, 'Another account is active. Refresh the page.')
     return user
   }
-  app.post('/api/register', limit, async (req, reply) => {
-    const { login, password } = authBody.parse(req.body)
-    const salt = randomBytes(16).toString('hex')
-    const hash = salt + ':' + (await derive(password, salt)).toString('hex')
-    const id = randomUUID(),
-      vault = fresh()
-    const ok = await db.write(
-      'INSERT INTO accounts(id,login,password_hash,vault,updated) VALUES(?,?,?,?,?) ON CONFLICT(login) DO NOTHING',
-      id,
-      login,
-      hash,
-      JSON.stringify(vault),
-      Date.now(),
-    )
-    if (!ok) throw new RequestError(409, 'That username is taken. Choose another or sign in.')
-    await issue(req, reply, id)
-    return { id, login, vault, revision: 1 }
-  })
+  app.post(
+    '/api/register',
+    { config: { rateLimit: { max: 6, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      const { login, password } = authBody.parse(req.body)
+      await registerGate(db, req)
+      const salt = randomBytes(16).toString('hex')
+      const hash = salt + ':' + (await derive(password, salt)).toString('hex')
+      const id = randomUUID(),
+        vault = fresh()
+      const ok = await db.write(
+        'INSERT INTO accounts(id,login,password_hash,vault,updated) VALUES(?,?,?,?,?) ON CONFLICT(login) DO NOTHING',
+        id,
+        login,
+        hash,
+        seal(id, JSON.stringify(vault), key),
+        Date.now(),
+      )
+      if (!ok) throw new RequestError(409, 'That username is taken. Choose another or sign in.')
+      await issue(req, reply, id)
+      return { id, login, vault, revision: 1 }
+    },
+  )
   app.post('/api/login', limit, async (req, reply) => {
     const { login, password } = authBody.parse(req.body)
     const [record] = await db.read<Credentials>(
       'SELECT id,login,password_hash FROM accounts WHERE login=?',
       login,
     )
-    if (!(await matches(password, record?.password_hash)))
+    if (!(await matches(password, record?.password_hash))) {
+      if (record) await guard.audit(record.id, 'Unsuccessful sign-in')
       throw new RequestError(401, 'Check your username and password.')
+    }
+    const challenge = await guard.verify(req, record.id, 'login')
+    if (challenge) return challenge
     const [user] = await db.read<Account>(
-      'SELECT id,login,vault,revision FROM accounts WHERE id=?',
+      'SELECT id,login,vault,revision FROM accounts WHERE id=? AND password_hash=?',
       record.id,
+      record.password_hash,
     )
     if (!user) throw new RequestError(401, 'Sign in again.')
     await issue(req, reply, user.id)
-    return { ...user, vault: JSON.parse(user.vault) }
+    await alertLogin(db, user.id).catch(() => guard.audit(user.id, 'Login email delivery failed'))
+    return { ...user, vault: JSON.parse(unseal(user.id, user.vault, key)) }
   })
   app.get('/api/session', async (req) => identify(req, false))
   app.post('/api/logout', async (req, reply) => {
@@ -152,21 +173,31 @@ export function accounts(app: FastifyInstance, db: DB, secure: boolean, erasureL
       user.id,
     )
     if (!record) throw new RequestError(401, 'Sign in again.')
-    return { ...record, vault: JSON.parse(record.vault) }
+    return { ...record, vault: JSON.parse(unseal(user.id, record.vault, key)) }
   })
   app.put(
     '/api/vault',
-    { bodyLimit: 36 * 1024 * 1024, config: { rateLimit: { max: 45, timeWindow: '1 minute' } } },
+    { bodyLimit: 50 * 1024 * 1024, config: { rateLimit: { max: 45, timeWindow: '1 minute' } } },
     async (req) => {
       const user = await identify(req)
       const { revision, vault } = z
-        .object({ revision: z.int().positive(), vault: vaultSchema })
+        .object({ revision: z.int().positive(), vault: z.union([sealed, vaultSchema]) })
         .parse(req.body)
-      checkPhotos(vault)
+      if (!privateBox(vault)) {
+        if (Buffer.byteLength(JSON.stringify(vault)) > 36 * 1024 * 1024)
+          throw new RequestError(413, 'Sync limit exceeded.')
+        checkPhotos(vault)
+        const [prior] = await db.read<{ vault: string }>(
+          'SELECT vault FROM accounts WHERE id=?',
+          user.id,
+        )
+        if (!prior || privateBox(JSON.parse(unseal(user.id, prior.vault, key))))
+          throw new RequestError(409, 'Unlock and sync the encrypted version first.')
+      }
       const encoded = JSON.stringify(vault)
       const ok = await db.write(
         'UPDATE accounts SET vault=?,revision=revision+1,updated=? WHERE id=? AND revision=?',
-        encoded,
+        seal(user.id, encoded, key),
         Date.now(),
         user.id,
         revision,
@@ -174,13 +205,13 @@ export function accounts(app: FastifyInstance, db: DB, secure: boolean, erasureL
       if (!ok) {
         // A successful write can lose its acknowledgement as a device goes
         // offline. Accept only an exact retry of the very next revision.
-        const [same] = await db.read<{ revision: number }>(
-          'SELECT revision FROM accounts WHERE id=? AND revision=? AND vault=?',
+        const [same] = await db.read<{ vault: string }>(
+          'SELECT vault FROM accounts WHERE id=? AND revision=?',
           user.id,
           revision + 1,
-          encoded,
         )
-        if (!same) throw new RequestError(409, 'Another device has a newer version.')
+        if (!same || unseal(user.id, same.vault, key) !== encoded)
+          throw new RequestError(409, 'Another device has a newer version.')
       }
       return { revision: revision + 1 }
     },
@@ -194,6 +225,8 @@ export function accounts(app: FastifyInstance, db: DB, secure: boolean, erasureL
     const [record] = await db.read<Credentials>('SELECT password_hash FROM accounts WHERE id=?', user.id)
     if (!(await matches(password, record?.password_hash)))
       throw new RequestError(401, 'Your current password is incorrect.')
+    const check = await guard.verify(req, user.id, 'password')
+    if (check) return check
     const salt = randomBytes(16).toString('hex')
     const hash = salt + ':' + (await derive(next, salt)).toString('hex')
     const changed = await db.write(
@@ -205,6 +238,7 @@ export function accounts(app: FastifyInstance, db: DB, secure: boolean, erasureL
     )
     if (!changed) throw new RequestError(409, 'Your account has changed. Sign in again.')
     await db.write('DELETE FROM sessions WHERE owner=?', user.id)
+    await guard.audit(user.id, 'Password changed')
     await issue(req, reply, user.id)
     return { ok: true }
   })
@@ -214,8 +248,11 @@ export function accounts(app: FastifyInstance, db: DB, secure: boolean, erasureL
     const [record] = await db.read<Credentials>('SELECT password_hash FROM accounts WHERE id=?', user.id)
     if (!(await matches(password, record?.password_hash)))
       throw new RequestError(401, 'Incorrect password.')
+    const check = await guard.verify(req, user.id, 'delete')
+    if (check) return check
     await erase(db, user.id, erasureLog)
     reply.clearCookie(cookie, opts)
     return { ok: true }
   })
+  return identify
 }

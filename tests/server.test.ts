@@ -32,7 +32,9 @@ test('two devices sync by account, concurrent edit is preserved, logout and dele
   assert.equal((await write(a, 1, 'My jacket')).json().revision, 2)
   assert.equal((await write(b, 1, 'Old copy')).statusCode, 409)
   const read = await app.inject({ url: '/api/vault', headers: b })
-  assert.equal(read.json<Remote>().vault.items[0].name, 'My jacket')
+  const stored = read.json<Remote>().vault
+  assert.ok('items' in stored)
+  assert.equal(stored.items[0].name, 'My jacket')
   const resend = () =>
     app.inject({
       method: 'PUT',

@@ -1,0 +1,119 @@
+.dc-toolbar,
+.dc-byline,
+.dc-stars {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.dc-toolbar {
+  margin: 18px 0;
+}
+.dc-toolbar .chips {
+  margin-right: auto;
+}
+.dc-feed {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 305px), 1fr));
+  gap: 28px;
+}
+.dc-post {
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.dc-preview-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  border-radius: 24px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.dc-preview-link:hover {
+  color: var(--wine);
+  border-color: currentColor;
+}
+.dc-toolbar .chips button {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  padding: 6px 4px;
+  color: var(--muted);
+}
+.dc-toolbar .chips button[aria-pressed='true'] {
+  color: var(--wine);
+  font-weight: 700;
+  border-bottom-color: currentColor;
+}
+.dc-post .look-art {
+  border-radius: 12px;
+}
+.dc-post .collage,
+.dc-publish .collage {
+  width: 100%;
+  max-width: 280px;
+}
+.dc-byline {
+  justify-content: space-between;
+  min-height: 54px;
+  font-size: 0.91rem;
+}
+.dc-community .text-link {
+  min-height: 42px;
+  gap: 6px;
+}
+.dc-stars {
+  gap: 0;
+  color: var(--wine);
+}
+.dc-stars button:not(.text-link) {
+  min-width: 41px;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+}
+.dc-stars button:hover {
+  background: var(--panel);
+  border-radius: 50%;
+}
+.dc-stars small,
+.dc-stars .text-link {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.83rem;
+}
+.dc-publish {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
+  align-items: center;
+  gap: 20px;
+  padding: 22px;
+  background: var(--panel);
+  border-radius: 14px;
+  margin-block: 20px;
+}
+.dc-publish > div {
+  min-width: 0;
+}
+.dc-publish p {
+  max-width: 55ch;
+  margin-top: 10px;
+  line-height: 1.5;
+}
+.dc-publish select {
+  width: 100%;
+  min-width: 0;
+}
+.dc-community [role='status']:not(:empty) {
+  margin-bottom: 18px;
+}
+.dc-community [role='alert'] {
+  color: var(--wine);
+  margin-block: 12px;
+}

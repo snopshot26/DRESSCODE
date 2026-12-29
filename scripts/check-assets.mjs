@@ -7,6 +7,7 @@ const files = {
   'public/models/clip-vision.onnx': '583fd1110a514667812fee7d684952aaf82a99b959760c8d7dca7e0ab9839299',
   'public/models/u2netp.onnx': '309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8',
   'public/models/labels.json': 'cea192c142661aacc29450ff3f36818255f80cd757eeaa2ee20dd130e1e0427e',
+  'public/regions.json': 'e2b52b97f440ce4b06b95e52023262c017e47b47e3000225247d24eeee06c60b',
   'public/cities.json': 'ed3812b02ede74b5f6e3ac615c0e64a43bcfd3186385bf7dfd18dedd3804733e',
 }
 const clip = 'public/models/clip-vision.onnx'

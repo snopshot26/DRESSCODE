@@ -23,6 +23,7 @@ export function chooseType(item: Garment, key: string) {
   return {
     ...item,
     name: suggestion.name,
+    asset: suggestion.asset,
     slot: suggestion.slot,
     formal: suggestion.formal,
     warmth: suggestion.warmth,

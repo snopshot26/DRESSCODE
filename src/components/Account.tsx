@@ -1,3 +1,4 @@
+import { Security, RecoverAccount } from './Security'
 import { useMemo, useState } from 'react'
 import {
   ArrowRight,
@@ -13,7 +14,7 @@ import {
 import { vaultBytes, MiB } from '../domain/capacity'
 import { itemCount } from '../domain/model'
 import { useApp } from './controller'
-import { api, configureServer, native, server } from '../storage/api'
+import { configureServer, native, server } from '../storage/api'
 import { exportVault } from '../storage/backup'
 import { Chips, ErrorText, getError, Row, SheetFrame, Switch, useNetwork } from './common'
 
@@ -40,6 +41,8 @@ export function Account() {
     v.diary.length ||
     v.profile.name ||
     v.profile.size ||
+    v.profile.gender ||
+    v.profile.weight ||
     v.profile.height
   )
   const volume = useMemo(() => {
@@ -49,6 +52,7 @@ export function Account() {
       ? Math.ceil(bytes / 1024) + ' KB'
       : (bytes / MiB).toLocaleString('en-US', { maximumFractionDigits: 1 }) + ' MB'
   }, [hasData, signed, v])
+  const [invite, enterInvite] = useState('')
   const registering = mode === 'register'
   async function authenticate() {
     set(true)
@@ -56,7 +60,7 @@ export function Account() {
     try {
       if (!/^[a-z0-9_.-]{3,36}$/i.test(login.trim()))
         throw Error('Use 3–36 letters (A–Z), numbers, periods, underscores or hyphens.')
-      await session.authenticate(mode, login.trim().toLowerCase(), password, move)
+      await session.authenticate(mode, login.trim().toLowerCase(), password, move, invite)
       go('profile')
       notify(registering ? 'Account created' : 'Signed in')
     } catch (e) {
@@ -69,7 +73,9 @@ export function Account() {
     set(true)
     warn('')
     try {
-      await api('password', 'POST', { password, next }, cache?.key)
+      await (
+        await import('../storage/verify')
+      ).sensitive('password', 'POST', { password, next }, cache?.key)
       secret('')
       password2('')
       go('profile')
@@ -149,6 +155,12 @@ export function Account() {
                 </small>
               </div>
             </div>
+            {cache && sync !== 'expired' && (
+              <details className="more-fields">
+                <summary>Security and devices</summary>
+                <Security owner={cache.key} />
+              </details>
+            )}
             {message && (
               <p role="status" className="error">
                 {message}
@@ -242,6 +254,15 @@ export function Account() {
                 void authenticate()
               }}
             >
+              {registering && (
+                <details>
+                  <summary>Have an invitation?</summary>
+                  <label className="field">
+                    Invitation code
+                    <input value={invite} onChange={(e) => enterInvite(e.target.value)} />
+                  </label>
+                </details>
+              )}
               <label className="field">
                 Username
                 <input
@@ -294,6 +315,7 @@ export function Account() {
                 <ArrowRight size={19} />
               </button>
             </form>
+            {!registering && <RecoverAccount />}
           </>
         )}
         {signed && (

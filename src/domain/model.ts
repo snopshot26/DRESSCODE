@@ -71,6 +71,12 @@ export const garmentSchema = z.object({
   views: z.array(photo).max(11).optional(),
   warmth: score,
   formal: score,
+  price: z.number().min(0).max(1e8).optional(),
+  currency: z
+    .string()
+    .regex(/^[A-Z]{3}$/)
+    .optional(),
+  laundryDue: date.optional(),
   material: z.string().trim().max(80).optional(),
   note: z.string().trim().max(160).optional(),
   wind: z.enum(['yes', 'no', 'unknown']).optional(),
@@ -142,6 +148,8 @@ export const profileSchema = z.object({
   covered: z.boolean(),
   trends: z.boolean(),
   offers: z.boolean(),
+  gender: z.enum(['female', 'male', 'nonbinary', 'other']).optional(),
+  weight: z.number().positive().max(1000).optional(),
   height: z.number().min(80).max(255).optional(),
   size: z.string().max(16),
   shoeSize: z.string().max(16),
@@ -157,6 +165,21 @@ export const profileSchema = z.object({
   taste: z
     .array(z.object({ key: id, like: z.boolean(), at: z.number() }))
     .max(180)
+    .optional(),
+  adviserMode: enumOf(modes).optional(),
+  palette: z.array(enumOf(colors)).max(8).optional(),
+  watches: z
+    .array(
+      z.object({
+        key: z.string().max(256),
+        country: z.string().length(2),
+        currency: z.string().length(3),
+        title: z.string().max(80),
+        price: z.number().positive(),
+        region: z.string().max(80).optional(),
+      }),
+    )
+    .max(50)
     .optional(),
   hiddenOffers: z.array(id).max(500),
   hiddenStyles: z.array(id).max(64).optional(),

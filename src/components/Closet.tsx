@@ -65,6 +65,7 @@ export function Closet() {
     setCat('all')
     setStatus('all')
   }
+  const archiveCount = v.items.filter((i) => i.status === 'archive').length
   const washing = v.items.filter((i) => i.status === 'wash')
   const restore = () => {
     patch((s) => ({
@@ -168,6 +169,24 @@ export function Closet() {
                 <button className="text-link" onClick={restore}>
                   Return all from laundry
                 </button>
+              )}
+            </div>
+          )}
+          {((archiveCount > 0 && status === 'all') || status === 'archive') && (
+            <div className="archive-note">
+              <button
+                className="text-link"
+                onClick={() => {
+                  reset()
+                  if (status === 'all') setStatus('archive')
+                }}
+              >
+                {status === 'all' ? 'View archive · ' + itemCount(archiveCount) : 'Back to wardrobe'}
+              </button>
+              {status === 'archive' && (
+                <p className="muted">
+                  Archived items stay out of new suggestions until you restore them.
+                </p>
               )}
             </div>
           )}
@@ -449,16 +468,18 @@ export function Details({ id }: { id: string }) {
               }
             />
           )}
-          <Row
-            icon={WashingMachine}
-            title={i.status === 'wash' ? 'Return from laundry' : 'Send to laundry'}
-            action={() =>
-              setAvailability(
-                { status: i.status === 'wash' ? 'ready' : 'wash', skip: undefined },
-                i.status === 'wash' ? 'Back in wardrobe' : 'Item in laundry',
-              )
-            }
-          />
+          {i.status !== 'archive' && (
+            <Row
+              icon={WashingMachine}
+              title={i.status === 'wash' ? 'Return from laundry' : 'Send to laundry'}
+              action={() =>
+                setAvailability(
+                  { status: i.status === 'wash' ? 'ready' : 'wash', skip: undefined },
+                  i.status === 'wash' ? 'Back in wardrobe' : 'Item in laundry',
+                )
+              }
+            />
+          )}
           <Row
             icon={i.status === 'archive' ? Undo2 : Archive}
             title={i.status === 'archive' ? 'Restore from archive' : 'Archive item'}
@@ -635,6 +656,33 @@ export function GarmentForm({ item, setItem }: { item: Garment; setItem: (i: Gar
       </div>
       <details className="more-fields">
         <summary>Fit, size and other details</summary>
+        <label className="field">
+          Purchase price
+          <input
+            type="number"
+            min="0"
+            step=".01"
+            max="100000000"
+            value={item.price ?? ''}
+            onChange={(e) =>
+              change({
+                price: e.target.value === '' ? undefined : Math.min(1e8, Math.max(0, +e.target.value)),
+              })
+            }
+          />
+        </label>
+        <label className="field">
+          Currency
+          <select
+            value={item.currency ?? ''}
+            onChange={(e) => change({ currency: e.target.value || undefined })}
+          >
+            <option value="">Unspecified</option>
+            {Intl.supportedValuesOf('currency').map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </select>
+        </label>
         <div className="pair">
           <label className="field">
             Brand

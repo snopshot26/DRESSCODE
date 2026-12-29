@@ -1,3 +1,4 @@
+import { Compare, Potential, Watches } from './Compare'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
@@ -21,6 +22,8 @@ import {
   eligible,
   stockKey,
   stockSchema,
+  marketSchema,
+  type Market,
   tryItem,
   validUntil,
   type Stock,
@@ -28,11 +31,27 @@ import {
 import { Collage, Chips, ErrorText, IconButton, ItemImage, Mini, SheetFrame, Switch } from './common'
 import { useApp } from './controller'
 
-async function liveFeed() {
-  const result = await api<{ rows: unknown }>('stock')
-  return z.array(stockSchema).max(20000).parse(result.rows)
+async function liveFeed(country: string, region: string, currency: string) {
+  const query = new URLSearchParams({ country })
+  if (region) query.set('region', region)
+  if (currency) query.set('currency', currency)
+  const legacy = country === 'AZ' && !region && (!currency || currency === 'AZN')
+  const result = await api<{ rows: unknown; markets?: unknown }>(legacy ? 'stock' : 'stock?' + query)
+  const rows = z.array(stockSchema).max(20000).parse(result.rows)
+  const markets = z
+    .array(marketSchema)
+    .parse(result.markets ?? rows.map((r) => ({ ...r, country: r.country ?? 'AZ' })))
+  return { rows, markets }
 }
-export function Shop({ candidate, anchor: sourceId }: { candidate?: Garment; anchor?: string }) {
+export function Shop({
+  market,
+  candidate,
+  anchor: sourceId,
+}: {
+  market?: { country: string; region: string; city: string }
+  candidate?: Garment
+  anchor?: string
+}) {
   const { v, go, open, patch, notify } = useApp()
   const [anchor, setAnchor] = useState(sourceId)
   const fixed = v.items.find((g) => g.id === anchor)
@@ -42,13 +61,18 @@ export function Shop({ candidate, anchor: sourceId }: { candidate?: Garment; anc
   const seen = useRef(false),
     sponsor = useRef<HTMLDivElement>(null)
   const [reported, flag] = useState(false)
-  const [view, changeView] = useState<'test' | 'local'>('test')
+  const [view, changeView] = useState<'test' | 'local'>(market ? 'local' : 'test')
+  const [alternative, compare] = useState<Garment>()
   const [selected, pick] = useState<Garment | undefined>(candidate)
   const [filter, setFilter] = useState<'all' | Slot>('all')
   const [budget, setBudget] = useState(''),
     [size, setSize] = useState(''),
     [district, districtOf] = useState(''),
-    [city, cityOf] = useState(v.day.weather.place?.city ?? '')
+    [city, cityOf] = useState(market?.city ?? v.day.weather.place?.city ?? '')
+  const [country, setCountry] = useState(market?.country ?? 'AZ')
+  const [region, setRegion] = useState(market?.region ?? '')
+  const [chosenCurrency, setCurrency] = useState('')
+  const [markets, listMarkets] = useState<Market[]>([])
   const [stock, receive] = useState<Stock[]>([]),
     [sync, status] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle')
   const [at, time] = useState(Date.now)
@@ -60,9 +84,10 @@ export function Shop({ candidate, anchor: sourceId }: { candidate?: Garment; anc
     async function init() {
       status('loading')
       try {
-        const feed = await liveFeed()
+        const feed = await liveFeed(country, region, chosenCurrency)
         if (!stop) {
-          receive(feed)
+          receive(feed.rows)
+          listMarkets(feed.markets)
           time(Date.now())
           status('loaded')
         }
@@ -77,15 +102,40 @@ export function Shop({ candidate, anchor: sourceId }: { candidate?: Garment; anc
     return () => {
       stop = true
     }
-  }, [view, v.profile.offers])
+  }, [view, v.profile.offers, country, region, chosenCurrency])
   useEffect(() => {
     if (view !== 'local') return
     const t = setInterval(() => time(Date.now()), 20000)
     return () => clearInterval(t)
   }, [view])
-  const rows = stock
+  const countries = Array.from(new Set([country, ...markets.map((r) => r.country)]))
+  const national = markets.filter((r) => r.country === country)
+  const regions = Array.from(
+    new Set([region, ...national.map((r) => r.region)].filter(Boolean)),
+  ) as string[]
+  const currencies = Array.from(
+    new Set([
+      ...(country === 'AZ' && !region ? ['AZN'] : []),
+      ...national.filter((r) => !region || r.region === region).map((r) => r.currency),
+    ]),
+  )
+  const currency = currencies.includes(chosenCurrency) ? chosenCurrency : (currencies[0] ?? '')
+  const rows = useMemo(
+    () =>
+      stock.filter(
+        (r) =>
+          (r.country ?? 'AZ') === country &&
+          r.currency === currency &&
+          (!region || r.region?.toLowerCase() === region.toLowerCase()),
+      ),
+    [stock, country, currency, region],
+  )
   const filters = useMemo(
     () => ({
+      country,
+      region,
+      currency,
+      alternative,
       budget: budget ? Math.max(0, Number(budget)) : Infinity,
       size,
       city,
@@ -93,7 +143,7 @@ export function Shop({ candidate, anchor: sourceId }: { candidate?: Garment; anc
       category,
       anchor,
     }),
-    [budget, size, district, city, category, anchor],
+    [alternative, budget, size, district, city, category, anchor, country, currency, region],
   )
   const showing = requested || !!presented
   const candidates = useMemo(
@@ -160,13 +210,14 @@ export function Shop({ candidate, anchor: sourceId }: { candidate?: Garment; anc
   const districts = [...new Set(rows.filter((r) => !city || r.city === city).map((r) => r.district))]
   const setView = (mode: 'test' | 'local') => {
     select(0)
+    compare(undefined)
     changeView(mode)
     warn('')
     if (mode === 'local') patch((s) => track(s, 'shop_opened'))
   }
   async function checkStock(r: Stock) {
     try {
-      const latest = await liveFeed()
+      const { rows: latest } = await liveFeed(country, region, currency)
       receive(latest)
       time(Date.now())
       const match = latest.find(
@@ -281,6 +332,24 @@ export function Shop({ candidate, anchor: sourceId }: { candidate?: Garment; anc
             >
               <Pencil size={16} /> Edit details
             </button>
+            {selected.price && selected.currency ? (
+              <button
+                className="outline"
+                onClick={() => {
+                  setView('local')
+                  compare(selected)
+                  setSize('')
+                  setCategory(selected.slot)
+                  setCurrency(selected.currency!)
+                  setBudget(String(selected.price))
+                  request(false)
+                }}
+              >
+                Find cheaper alternatives
+              </button>
+            ) : (
+              <p>Enter the price and currency in Edit details to compare cheaper options.</p>
+            )}
           </div>
         )}
         {view === 'local' && (
@@ -290,20 +359,102 @@ export function Shop({ candidate, anchor: sourceId }: { candidate?: Garment; anc
               on={v.profile.offers}
               change={(offers) => patch((s) => ({ ...s, profile: { ...s.profile, offers } }))}
             />
+            {alternative && (
+              <p>
+                Similar {alternative.name} under {alternative.price} {alternative.currency} · same
+                currency only.{' '}
+                <button
+                  className="text-link"
+                  onClick={() => {
+                    compare(undefined)
+                    setBudget('')
+                    request(false)
+                  }}
+                >
+                  Clear comparison
+                </button>
+              </p>
+            )}
             {v.profile.offers && (
               <>
+                {sync === 'loaded' && <Watches rows={rows} now={at} openStore={checkStock} />}
                 {sync === 'loading' && <p className="intro mt">Checking store availability…</p>}
-                {sync !== 'loading' && !stock.length && (
+                {sync !== 'loading' && (!markets.length || sync === 'error') && (
                   <div className="shop-note">
                     <ShoppingBag size={26} />
                     <h3>{sync === 'error' ? 'Catalog unavailable' : 'No confirmed stock'}</h3>
                     <p>
-                      Partner offers will appear here. You can browse selected Baku stores on the map.
+                      There are no confirmed partner listings. Search for shops in your city on the map.
                     </p>
                     <button className="text-link" onClick={() => go('map')}>
                       Stores on map
                     </button>
                   </div>
+                )}
+                {!!markets.length && (
+                  <div className="pair mt">
+                    <label className="field">
+                      Country
+                      <select
+                        value={country}
+                        onChange={(e) => {
+                          setCountry(e.target.value)
+                          setRegion('')
+                          cityOf('')
+                          districtOf('')
+                          setBudget('')
+                          setCurrency('')
+                          select(0)
+                        }}
+                      >
+                        {countries.map((c) => (
+                          <option key={c} value={c}>
+                            {new Intl.DisplayNames('en', { type: 'region' }).of(c)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="field">
+                      Region
+                      <select
+                        value={region}
+                        onChange={(e) => {
+                          setRegion(e.target.value)
+                          setCurrency('')
+                          setBudget('')
+                          cityOf('')
+                          districtOf('')
+                          select(0)
+                        }}
+                      >
+                        <option value="">All regions</option>
+                        {regions.map((r) => (
+                          <option key={r}>{r}</option>
+                        ))}
+                      </select>
+                    </label>
+                    {currencies.length > 1 && (
+                      <label className="field">
+                        Currency
+                        <select
+                          value={currency}
+                          onChange={(e) => {
+                            setCurrency(e.target.value)
+                            setBudget('')
+                            districtOf('')
+                            select(0)
+                          }}
+                        >
+                          {currencies.map((c) => (
+                            <option key={c}>{c}</option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </div>
+                )}
+                {!!markets.length && !rows.length && (
+                  <p>No partner stock for this region. Try another area.</p>
                 )}
                 {!!rows.length && (
                   <>
@@ -356,7 +507,7 @@ export function Shop({ candidate, anchor: sourceId }: { candidate?: Garment; anc
                     </div>
                     <div className="pair">
                       <label className="field">
-                        Budget, AZN
+                        Budget, {currency}
                         <input
                           type="number"
                           min="0"
@@ -392,6 +543,21 @@ export function Shop({ candidate, anchor: sourceId }: { candidate?: Garment; anc
                         My size · {category === 'shoes' ? v.profile.shoeSize : v.profile.size}
                       </button>
                     )}
+                    {presented && !suggestion && sync === 'loaded' && (
+                      <button
+                        className="outline full mt"
+                        onClick={() => {
+                          lock(undefined)
+                          request(false)
+                          flag(false)
+                          seen.current = false
+                          select(0)
+                          warn('')
+                        }}
+                      >
+                        Reset search
+                      </button>
+                    )}
                     {!showing && v.items.length > 0 && (
                       <button
                         className="primary full mt"
@@ -406,7 +572,7 @@ export function Shop({ candidate, anchor: sourceId }: { candidate?: Garment; anc
                     {showing && !suggestion && sync !== 'loading' && v.items.length > 0 && (
                       <p className="intro mt">
                         {presented
-                          ? 'This item is hidden or doesn’t match your filters. No new offers will appear in this view.'
+                          ? 'This item is hidden or doesn’t match your filters. No new offers will appear automatically.'
                           : 'No matching offers. We only show items you can pair with your wardrobe to make a new outfit.'}
                       </p>
                     )}
@@ -429,10 +595,19 @@ export function Shop({ candidate, anchor: sourceId }: { candidate?: Garment; anc
         )}
         {garment && (
           <>
+            <Potential garment={garment} />
+            {offer && view === 'local' && (
+              <Compare rows={rows} now={at} openStore={checkStock} offer={offer} filters={filters} />
+            )}
             {view === 'local' && offer && (
               <div className="sponsor" ref={sponsor}>
                 Sponsored · {offer.store}
               </div>
+            )}
+            {view === 'local' && suggestion && (
+              <p className="intro">
+                {suggestion.reason} We rank by outfit compatibility and use price to break ties.
+              </p>
             )}
             <div className="product-row">
               <span className="thumb">

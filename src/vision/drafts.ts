@@ -17,6 +17,7 @@ export interface Draft {
   checked?: boolean
   duplicate?: boolean
   candidates?: Crop[]
+  palette?: Garment['color'][]
   options?: string[]
   ambiguous?: boolean
 }

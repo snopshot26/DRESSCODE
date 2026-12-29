@@ -32,6 +32,9 @@ export function shade(r: number, g: number, b: number): Color {
   return hi < 130 ? 'brown' : 'tan'
 }
 export function mainColor(pixels: Uint8ClampedArray, n: number, isolated = false): Color {
+  return garmentPalette(pixels, n, isolated)[0] ?? 'black'
+}
+export function garmentPalette(pixels: Uint8ClampedArray, n: number, isolated = false): Color[] {
   const votes = new Map<Color, number>()
   for (let i = 0; i < pixels.length; i += 4) {
     if (pixels[i + 3] < 180) continue
@@ -46,5 +49,10 @@ export function mainColor(pixels: Uint8ClampedArray, n: number, isolated = false
     const key = shade(pixels[i], pixels[i + 1], pixels[i + 2])
     votes.set(key, weight + (votes.get(key) ?? 0))
   }
-  return [...votes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'black'
+  const total = [...votes.values()].reduce((n, w) => n + w, 0)
+  return [...votes]
+    .sort((a, b) => b[1] - a[1])
+    .filter(([, weight], index) => !index || weight >= total * 0.12)
+    .slice(0, 3)
+    .map(([color]) => color)
 }

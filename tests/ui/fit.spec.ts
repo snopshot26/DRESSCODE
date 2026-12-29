@@ -77,3 +77,31 @@ test('private two-view scan requires consent, processes only locally, discards o
   await expect(p.getByLabel('Chest', { exact: true })).toHaveValue('')
   expect(requests).toEqual([])
 })
+
+test('Fitting aligns layers only on request and discards the background', async ({ page: p }) => {
+  const writes: string[] = []
+  p.on('request', (r) => {
+    if (r.method() !== 'GET') writes.push(r.url())
+  })
+  await p.goto('/')
+  await click(p, 'Choose my items')
+  for (const name of ['Ribbed sweater', 'Pleated trousers', 'White sneakers']) await click(p, name)
+  await click(p, 'Build an outfit')
+  await click(p, /Try on this look/)
+  await click(p, 'Photo try-on')
+  await p
+    .locator('.dc-fitting input[type=file]')
+    .setInputFiles({ name: 'model.png', mimeType: 'image/png', buffer: await fixture(72) })
+  const layer = p.locator('.dc-layer').first()
+  const before = await layer.getAttribute('style')
+  await click(p, 'Auto-align outfit')
+  await expect(button(p, 'Undo alignment')).toBeVisible({ timeout: 35000 })
+  await expect(layer).not.toHaveAttribute('style', before!)
+  await click(p, 'Undo alignment')
+  await expect(layer).toHaveAttribute('style', before!)
+  await click(p, 'Close')
+  await click(p, /Try on this look/)
+  await click(p, 'Photo try-on')
+  await expect(p.locator('.dc-back')).toHaveCount(0)
+  expect(writes).toEqual([])
+})

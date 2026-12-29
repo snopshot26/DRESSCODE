@@ -792,3 +792,77 @@
   padding: 8px 12px;
   font-size: 14px;
 }
+
+.dc-alert {
+  padding: 14px 5%;
+  background: var(--panel);
+  color: var(--wine);
+  line-height: 1.6;
+}
+.dc-security {
+  overflow-wrap: anywhere;
+  padding: 12px 0;
+}
+.dc-security small {
+  display: block;
+}
+
+.dc-secret {
+  margin: auto;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--paper);
+  color: inherit;
+  width: min(92vw, 460px);
+  padding: 26px;
+}
+.dc-secret::backdrop {
+  background: #191512aa;
+}
+.dc-secret p,
+.dc-security p {
+  margin: 12px 0;
+  line-height: 1.5;
+}
+.dc-panel code {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.dc-messages {
+  max-height: 360px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  margin: 12px 0;
+}
+.dc-messages article {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.dc-messages article strong {
+  color: var(--wine);
+}
+.dc-panel .dc-line,
+.dc-panel .dc-fields {
+  min-width: 0;
+}
+.dc-panel .dc-fields label,
+.dc-panel .dc-fields input {
+  max-width: 100%;
+  min-width: 0;
+}
+.dc-panel .outline,
+.dc-panel .primary,
+.dc-thread .outline,
+.dc-panel button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  min-height: 40px;
+}
+.dc-community .dc-panel {
+  margin: 10px 0;
+}
+.dc-security .outline {
+  margin-block: 5px;
+}

@@ -17,7 +17,10 @@ const schema = [
   'CREATE INDEX IF NOT EXISTS session_owner ON sessions(owner)',
 ]
 type Value = string | number | null
+type Statement = [string, ...Value[]]
 export type DB = {
+  // Commit the other statements only when the first, conditional write succeeds.
+  conditional(first: Statement, ...rest: Statement[]): Promise<boolean>
   read<T>(query: string, ...values: Value[]): Promise<T[]>
   write(query: string, ...values: Value[]): Promise<number>
   close(): Promise<void>
@@ -37,6 +40,21 @@ export async function openDb(target: string): Promise<DB> {
       async write(q, ...values) {
         return (await pool.query(sql(q), values)).rowCount ?? 0
       },
+      async conditional([q, ...params], ...rest) {
+        const client = await pool.connect()
+        try {
+          await client.query('BEGIN')
+          const ok = !!(await client.query(sql(q), params)).rowCount
+          if (ok) for (const [next, ...args] of rest) await client.query(sql(next), args)
+          await client.query(ok ? 'COMMIT' : 'ROLLBACK')
+          return ok
+        } catch (e) {
+          await client.query('ROLLBACK')
+          throw e
+        } finally {
+          client.release()
+        }
+      },
       async close() {
         await pool.end()
       },
@@ -53,6 +71,18 @@ export async function openDb(target: string): Promise<DB> {
       },
       async write(q, ...values) {
         return Number(local.prepare(q).run(...values).changes)
+      },
+      async conditional([q, ...params], ...rest) {
+        local.exec('BEGIN IMMEDIATE')
+        try {
+          const ok = !!local.prepare(q).run(...params).changes
+          if (ok) for (const [next, ...args] of rest) local.prepare(next).run(...args)
+          local.exec(ok ? 'COMMIT' : 'ROLLBACK')
+          return ok
+        } catch (e) {
+          local.exec('ROLLBACK')
+          throw e
+        }
       },
       async close() {
         local.close()

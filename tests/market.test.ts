@@ -86,3 +86,68 @@ test('pair shopping respects a selected anchor, filters by category and collapse
   const duplicateTest = tryItem(outfit, byAsset.chinos)
   assert.equal(duplicateTest.looks.length, 1)
 })
+
+test('Partner feeds isolate country, region and currency while legacy clients receive AZN', async (t) => {
+  const at = Date.now()
+  const item = sampleStock(at).find((x) => x.size === 'M' && x.asset === 'chinos')!
+  const tr = { ...item, country: 'TR', region: 'Istanbul', currency: 'TRY', variant: 'istanbul' }
+  const eur = { ...tr, currency: 'EUR', variant: 'euro' }
+  const area = { ...tr, region: 'Ankara', variant: 'ankara' }
+  const market = { ...filters, country: 'TR', region: 'Istanbul', currency: 'TRY' }
+  assert.ok(eligible(tr, market, at))
+  for (const other of [item, eur, area]) assert.equal(eligible(other, market, at), false)
+  const active = {
+    ...campaign,
+    start: new Date(at - 3600000).toISOString(),
+    end: new Date(at + 3600000).toISOString(),
+  }
+  const rows = importStock(Papa.unparse([tr, eur, area, item]), active, [], 'full', at)
+  const { default: fastify } = await import('fastify')
+  const { openDb } = await import('../server/db')
+  const { shopFeed, updateFeed } = await import('../server/partner')
+  const app = fastify()
+  const db = await openDb(':memory:')
+  t.after(async () => {
+    await app.close()
+    await db.close()
+  })
+  await shopFeed(app, db)
+  await updateFeed(db, { rows, events: [], campaign: active, stamp: 0 })
+  const list = async (suffix: string) => {
+    const response = await app.inject({ method: 'GET', url: '/api/stock' + suffix })
+    assert.equal(response.statusCode, 200)
+    return response.json().rows.map((r: typeof item) => r.variant)
+  }
+  assert.deepEqual(await list(''), [item.variant])
+  assert.deepEqual(await list('?country=TR&region=Istanbul&currency=TRY'), ['istanbul'])
+  assert.deepEqual(await list('?country=tr&region=ankara'), ['ankara'])
+  assert.deepEqual(await list('?country=FR'), [])
+  assert.equal((await app.inject({ method: 'GET', url: '/api/stock?country=TUR' })).statusCode, 400)
+})
+
+test('Partner picks prioritize reusable combinations, respect the budget and never feed back into Today', () => {
+  const v = {
+    ...fresh(),
+    items: ['cream', 'trousers', 'jeans', 'sneakers', 'loafers', 'oxford'].map((key) => byAsset[key]),
+  }
+  const dresses = stock.find((row) => row.asset === 'wrap' && row.size === 'M')!
+  const chinos = stock.find((row) => row.asset === 'chinos' && row.size === 'M')!
+  const options = [
+    { ...dresses, price: 15, campaign: 'a' },
+    { ...chinos, price: 65, campaign: 'b' },
+    { ...chinos, price: 40, campaign: 'c' },
+  ]
+  const before = recommend(v)
+  const pick = bestOffer(v, options, filters, now)!
+  assert.equal(pick.offer.campaign, 'c')
+  assert.equal(pick.looks.length, 3)
+  assert.match(pick.reason, /3 outfits/)
+  assert.equal(bestOffer(v, options, { ...filters, budget: 20 }, now)?.offer.campaign, 'a')
+  assert.equal(bestOffer(v, options, { ...filters, budget: 10 }, now), undefined)
+  assert.equal(
+    bestOffer({ ...v, profile: { ...v.profile, hiddenOffers: ['c'] } }, options, filters, now)?.offer
+      .campaign,
+    'b',
+  )
+  assert.deepEqual(recommend(v), before)
+})

@@ -12,14 +12,18 @@ import { fresh } from '../src/domain/model'
 
 test('T16 online snapshot preserves running SQLite and applies newer removals without restoring sessions', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'dresscode-snapshot-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
+  const connections: Awaited<ReturnType<typeof openDb>>[] = []
+  t.after(async () => {
+    for (const connection of connections) await connection.close()
+    await rm(root, { recursive: true, force: true, maxRetries: 3 })
+  })
   const source = join(root, 'source.sqlite')
   const journal = join(root, 'live', 'erased.jsonl')
   const destination = join(root, 'snapshots', 'first.sqlite')
   const saved = { source, journal, destination, restore: false }
   const restore = { source: destination, journal, destination: join(root, 'new.sqlite'), restore: true }
   const db = await openDb(source)
-  t.after(() => db.close())
+  connections.push(db)
   const first = randomUUID(),
     other = randomUUID()
   const vault = JSON.stringify({ ...fresh(), items: [fromTemplate(library[1])] })
@@ -41,7 +45,10 @@ test('T16 online snapshot preserves running SQLite and applies newer removals wi
   }
   const report = await snapshot(saved)
   assert.deepEqual([report.accounts, report.sessions, report.removed], [2, 0, 0])
-  assert.equal((await stat(destination)).mode & 0o777, 0o600)
+  // Windows reports a synthetic POSIX mode. Access there depends on the directory ACL.
+  const file = await stat(destination)
+  assert.ok(file.isFile())
+  if (process.platform !== 'win32') assert.equal(file.mode & 0o777, 0o600)
   assert.equal((await db.read('SELECT owner FROM sessions')).length, 2)
   await erase(db, first, journal)
   await assert.rejects(snapshot(saved), { code: 'EEXIST' })
@@ -49,7 +56,7 @@ test('T16 online snapshot preserves running SQLite and applies newer removals wi
   const r = await snapshot(restore)
   assert.deepEqual(r, { created: report.created, accounts: 1, removed: 1, sessions: 0 })
   const recovered = await openDb(restore.destination)
-  t.after(() => recovered.close())
+  connections.push(recovered)
   assert.equal((await recovered.read('SELECT owner FROM sessions')).length, 0)
   const rows = await recovered.read<{ id: string; vault: string }>('SELECT id,vault FROM accounts')
   assert.equal(rows.length, 1)

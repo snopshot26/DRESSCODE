@@ -79,3 +79,12 @@ test('neutral shadows, denim and official color samples round trip', () => {
     'white',
   )
 })
+
+test('The palette keeps contrasting panels and ignores transparent fabric edges and specks', async () => {
+  const { garmentPalette } = await import('../src/vision/palette')
+  const pixels = new Uint8ClampedArray(400)
+  assert.deepEqual(garmentPalette(pixels, 10, true), [])
+  for (let i = 0; i < 100; i++) pixels.set(i % 10 < 6 ? [0, 0, 0, 255] : [255, 255, 255, 255], i * 4)
+  pixels.set([255, 0, 0, 255], 0)
+  assert.deepEqual(garmentPalette(pixels, 10, true), ['black', 'white'])
+})

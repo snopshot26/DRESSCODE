@@ -1,5 +1,7 @@
 # Your first five minutes with Dress Code
 
+For passkeys on desktop, open [localhost](http://localhost:4173/) or your configured HTTPS domain. Back up an existing guest wardrobe before changing addresses. Browser storage belongs to one origin. See **Account protection** and **Regional editions** in OPERATION.md.
+
 ## Open the app
 
 **Computer.** Open [the local app](http://127.0.0.1:4173/). If the server is stopped, open a terminal in the prepared `DRESSCODE` directory and run `./start-dresscode.sh`. Extract the whole portable Linux x86-64 archive first. It includes Node.js and the built site. Leave the terminal open and press Ctrl+C to stop.

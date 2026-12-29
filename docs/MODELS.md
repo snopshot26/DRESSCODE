@@ -11,9 +11,13 @@ Normal use needs no Python, external AI key or cloud image classifier. Guest war
 3. Fit the image onto white at 224 × 224. Compare the CLIP image vector with precomputed text vectors for 32 garments and four fallback classes for unrelated or ambiguous images. Similarity scores do not express probabilities.
 4. Estimate color independently from transparency, saturation and hue. When the background remains, favor the center. On a cutout, include edges such as a sandal upper around a contrasting insole.
 5. Show an editable draft. Change the name, color, category and restrictions, restore the background, crop or choose a similar garment. Confirm fabric, waterproofing and walking comfort yourself. Manual entry works without the models.
-6. Save a smaller, re-encoded image. Temporary draft storage is optional. Unconfirmed originals stay out of the wardrobe API. Inspect the crop for stray background before saving.
+6. Save a smaller, re-encoded image. Temporary draft storage is optional. Archive-only imports keep the processed photo and remain ineligible for new recommendations until restored. Both archived and active items sync with a signed-in account. Unconfirmed originals stay out of the wardrobe API. Inspect the crop for stray background before saving.
 
 Browsers and iOS use a Web Worker. Android uses LocalVision and [ONNX Runtime Java](https://onnxruntime.ai/docs/api/java/ai/onnxruntime/OrtEnvironment.html). WebAssembly remains bundled. Prepare browser models for offline use in Profile. Weights, WASM and vectors total about 109 MB. Mobile builds include them.
+
+## Fitting room
+
+The fitting background is separate from wardrobe photos. Selecting a photo displays a local preview. Only **Auto-align outfit** runs silhouette extraction. The same local mask pipeline used for measurements checks a front-facing outline and locates the chest and hips. The projection accounts for unused space around a photo in the 3:4 frame. Garment category and body proportions determine the initial position and size of each layer. Adjust the layers by hand when the silhouette is unclear. Closing the fitting room discards its background and placement data. This feature makes no size or fit prediction.
 
 ## Assets and attribution
 
@@ -44,3 +48,7 @@ To rebuild city data, unpack `cities15000.txt` as `.local/cities.txt` and run `n
 Adults can provide height and two clothed photos, front and side. The device extracts silhouettes. Adjust the cross-section height and use width and depth at that level as ellipse axes for a rough circumference. Photos stay out of the wardrobe, exports and sync. Only confirmed numbers persist. Usual sizes, tape measurements and product charts work without photos.
 
 Posture, loose clothing, optics and camera angle affect estimates. Synthetic contours cannot establish accuracy on people. Dress Code does not infer age, weight, attractiveness or personal traits from images.
+
+## Regional directory
+
+The first-level administrative index uses [GeoNames](https://download.geonames.org/export/dump/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Place `cities15000.zip` and `admin1CodesASCII.txt` from the same export in one directory. Run `python scripts/regions.py PATH_TO_DIRECTORY` from the source root. The index follows the exact order of `public/cities.json`. Rebuild it whenever the city list changes, inspect unmatched rows and update the expected digest in `scripts/check-assets.mjs`. Ambiguous or missing matches appear under **Other areas**.

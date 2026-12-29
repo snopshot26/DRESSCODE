@@ -117,7 +117,15 @@ const similar: Record<string, string> = {
   stripe: 'tee',
 }
 const label = (v: Venue) => v.title + ' · ' + v.place
+import Markets from './Markets'
 export default function Nearby({ target }: { target?: string }) {
+  return (
+    <Markets target={target}>
+      <Baku target={target} />
+    </Markets>
+  )
+}
+function Baku({ target }: { target?: string }) {
   const { v, open } = useApp()
   const root = useRef<HTMLDivElement>(null)
   const map = useRef<L.Map | null>(null)
@@ -286,7 +294,7 @@ export default function Nearby({ target }: { target?: string }) {
       if (bounds.contains(p)) {
         map.current?.fitBounds(L.latLngBounds([...venues, p]), { padding: [20, 30] })
         say('Straight-line distances from you. Your coordinates stay on this device.')
-      } else say('You’re outside the map area. Only stores in Baku are available for now.')
+      } else say('You’re outside the map area. Choose another country or city above.')
     } catch {
       say('Couldn’t find your location. Tap a point on the map.')
     }

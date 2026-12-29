@@ -27,6 +27,7 @@ export default defineConfig(({ mode }) => ({
           maximumFileSizeToCacheInBytes: 4500000,
           globPatterns: [
             'cities.json',
+            'regions.json',
             'baku.json',
             'licenses.txt',
             '**/*.{js,css,html,webp,woff2,png,svg,webmanifest}',

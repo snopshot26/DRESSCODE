@@ -200,6 +200,10 @@ export function Preferences({ fit = false }: { fit?: boolean }) {
         return
       }
     }
+    if (p.weight !== undefined && (!Number.isFinite(p.weight) || p.weight <= 0 || p.weight > 1000)) {
+      warn('Enter a weight above 0 and up to 1,000 kg or leave it blank.')
+      return
+    }
     const parsed = parseMaterials(materials)
     if (parsed.error) {
       warn(parsed.error)
@@ -278,6 +282,38 @@ export function Preferences({ fit = false }: { fit?: boolean }) {
               Favorite item’s brand
               <input value={p.brand} maxLength={48} onChange={(e) => edit({ brand: e.target.value })} />
             </label>
+            <h3>Private details</h3>
+            <p className="intro">
+              Optional. Only you can see these details in your profile. Signed-in profiles sync across
+              devices. Gender and weight are never inferred from photos or used to rank looks.
+            </p>
+            <div className="pair">
+              <label className="field">
+                Gender
+                <select
+                  value={p.gender ?? ''}
+                  onChange={(e) => edit({ gender: (e.target.value || undefined) as Settings['gender'] })}
+                >
+                  <option value="">Prefer not to say</option>
+                  <option value="female">Female</option>
+                  <option value="male">Male</option>
+                  <option value="nonbinary">Non-binary</option>
+                  <option value="other">Other</option>
+                </select>
+              </label>
+              <label className="field">
+                Weight (kg)
+                <input
+                  type="number"
+                  min="0.1"
+                  max="1000"
+                  step="0.1"
+                  inputMode="decimal"
+                  value={p.weight ?? ''}
+                  onChange={(e) => edit({ weight: e.target.value ? Number(e.target.value) : undefined })}
+                />
+              </label>
+            </div>
             <h3>Body measurements in centimeters</h3>
             <div className="pair">
               {dims.map(([k, name, min, max]) => (
@@ -312,7 +348,14 @@ export function Preferences({ fit = false }: { fit?: boolean }) {
             <button
               className="text-link"
               onClick={() =>
-                edit({ height: undefined, chest: undefined, waist: undefined, hips: undefined })
+                edit({
+                  gender: undefined,
+                  weight: undefined,
+                  height: undefined,
+                  chest: undefined,
+                  waist: undefined,
+                  hips: undefined,
+                })
               }
             >
               Clear measurements
@@ -459,6 +502,7 @@ export function DataSettings() {
   const { v, open, go, notify, session, patch } = useApp()
   const [error, warn] = useState('')
   const [backup, preview] = useState<Vault>()
+  const [passphrase, protect] = useState('')
   const file = useRef<HTMLInputElement>(null)
   const logged = session.cache?.key !== 'guest'
   const report = pilotReport(v)
@@ -515,9 +559,38 @@ export function DataSettings() {
             {logged ? 35 : 50} MB
           </small>
         </p>
+        <details className="more-fields">
+          <summary>Encrypted backup</summary>
+          <p>
+            Protect your photos and profile with a separate password. Enter it here before restoring a
+            protected file. Lost backup passwords cannot be recovered.
+          </p>
+          <label className="field">
+            Backup password
+            <input
+              type="password"
+              autoComplete="off"
+              value={passphrase}
+              onChange={(e) => protect(e.target.value)}
+            />
+          </label>
+          <button
+            className="primary full"
+            disabled={passphrase.length < 12}
+            onClick={() =>
+              void import('../storage/protected')
+                .then((m) => m.saveProtected(v, passphrase))
+                .then(() => protect(''))
+                .catch((e) => warn(getError(e)))
+            }
+          >
+            Download encrypted backup
+          </button>
+          <small>Use at least 12 characters.</small>
+        </details>
         <Row
           title="Download backup"
-          subtitle="JSON file with photos and profile. Keep it somewhere safe."
+          subtitle="Unencrypted JSON with photos and profile. Keep it somewhere safe."
           icon={FileDown}
           action={() => void exportVault(v).catch((e) => warn(getError(e)))}
         />
@@ -534,8 +607,11 @@ export function DataSettings() {
             if (!f) return
             warn('')
             preview(undefined)
-            void readBackup(f)
-              .then(preview)
+            void readBackup(f, passphrase)
+              .then((value) => {
+                preview(value)
+                protect('')
+              })
               .catch((err) => warn(getError(err)))
           }}
         />

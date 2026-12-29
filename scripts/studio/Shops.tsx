@@ -172,7 +172,9 @@ export function Shops() {
                   </small>
                 </div>
                 <div className="stock-meta">
-                  <span>{money(r.price)}</span>
+                  <span>
+                    {r.price.toLocaleString('en-US')} {r.currency}
+                  </span>
                   <small>Qty · {r.quantity}</small>
                 </div>
                 <small className={visible(r, now) ? 'ok' : 'bad'}>{stockState(r, now)}</small>

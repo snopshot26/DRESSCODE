@@ -370,6 +370,11 @@ export function Today() {
               Swap item <RefreshCw size={19} />
             </button>
           </div>
+          {!!items.length && (
+            <button className="dc-try" onClick={() => open({ kind: 'fitting', pieces: items })}>
+              Try on this look · 3D &amp; photo
+            </button>
+          )}
           <div className="story-foot">
             {example ? (
               <button className="text-link" onClick={() => open({ kind: 'photo' })}>

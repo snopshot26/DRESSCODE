@@ -15,16 +15,20 @@ import {
 import { join, dirname, resolve } from 'node:path'
 import { existsSync } from 'node:fs'
 
-if (process.platform !== 'linux' || process.arch !== 'x64')
-  throw Error('Build this archive on Linux x86-64.')
+const windows = process.argv.includes('--windows')
+const platform = windows ? 'win32' : 'linux'
+if (process.platform !== platform || process.arch !== 'x64')
+  throw Error('Build on ' + platform + ' x64.')
+const binary = windows ? 'node.exe' : 'node'
+const launcher = windows ? 'start-dresscode.cmd' : 'start-dresscode.sh'
 const out = 'DRESSCODE'
 const runtime = process.execPath
-const license = process.env.NODE_LICENSE || resolve(dirname(runtime), '../LICENSE')
+const license = process.env.NODE_LICENSE || resolve(dirname(runtime), windows ? 'LICENSE' : '../LICENSE')
 await access(license)
 execFileSync(runtime, ['scripts/studio.mjs'], { stdio: 'inherit' })
 await mkdir('delivery', { recursive: true })
 await mkdir('.local', { recursive: true })
-const root = await mkdtemp('.local/linux-')
+const root = await mkdtemp('.local/' + platform + '-')
 const dir = join(root, out)
 const target = join(dir, 'runtime')
 try {
@@ -37,6 +41,7 @@ try {
       'scripts/edition.ts',
       'scripts/pilot.ts',
       'scripts/snapshot.ts',
+      'scripts/private-snapshot.ts',
     ],
     entryNames: '[name]',
     bundle: true,
@@ -87,23 +92,30 @@ try {
   await writeFile(join(target, 'THIRD-PARTY-NOTICES.txt'), notices.join('\n\n'))
   await Promise.all([
     cp('dist', join(dir, 'dist'), { recursive: true }),
-    copyFile(runtime, join(target, 'node')),
+    copyFile(runtime, join(target, binary)),
     copyFile(license, join(target, 'NODE-LICENSE.txt')),
-    copyFile('start-dresscode.sh', join(dir, 'start-dresscode.sh')),
+    copyFile(launcher, join(dir, launcher)),
     copyFile('.env.example', join(dir, '.env.example')),
+    copyFile('docs/dresscode.nginx.conf.example', join(dir, 'dresscode.nginx.conf.example')),
     copyFile('docs/vision-benchmark.json', join(dir, 'vision-benchmark.json')),
     copyFile('delivery/DRESSCODE-studio.html', join(dir, 'DRESSCODE-studio.html')),
     ...['performance-web.json', 'performance-android.json'].map((n) =>
       copyFile(join('docs', n), join(dir, n)),
     ),
-    ...['LAUNCH', 'PARTNERS', 'OPERATION', 'MODELS', 'IMAGERY', 'STUDIO'].map((n) =>
-      copyFile('docs/' + n + '.md', join(dir, n + '.md')),
+    ...['LAUNCH', 'PARTNERS', 'OPERATION', 'MODELS', 'IMAGERY', 'STUDIO', 'SECURITY-READINESS'].map(
+      (n) => copyFile('docs/' + n + '.md', join(dir, n + '.md')),
     ),
   ])
-  await chmod(join(dir, 'start-dresscode.sh'), 0o755)
-  await chmod(join(target, 'node'), 0o755)
-  execFileSync('tar', ['-C', root, '-czf', resolve('delivery/DRESSCODE-linux-x64.tar.gz'), out])
-  console.log('delivery/DRESSCODE-linux-x64.tar.gz')
+  if (windows) {
+    const archive = resolve('delivery/DRESSCODE-windows-x64.zip')
+    execFileSync('tar.exe', ['-a', '-cf', archive, '-C', root, out])
+    console.log(archive)
+  } else {
+    await chmod(join(dir, 'start-dresscode.sh'), 0o755)
+    await chmod(join(target, binary), 0o755)
+    execFileSync('tar', ['-C', root, '-czf', resolve('delivery/DRESSCODE-linux-x64.tar.gz'), out])
+    console.log('delivery/DRESSCODE-linux-x64.tar.gz')
+  }
 } finally {
   await rm(root, { recursive: true, force: true })
 }

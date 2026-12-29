@@ -175,12 +175,22 @@ export function StorageIssue({ owner }: { owner?: string }) {
                 event.preventDefault()
                 const data = new FormData(event.currentTarget)
                 void attempt(async () => {
-                  const result = remoteCache(
-                    await api<Remote>('login', 'POST', {
-                      login: data.get('login'),
-                      password: data.get('password'),
-                    }),
+                  const loginBody = { login: data.get('login'), password: data.get('password') }
+                  const signed = await api<Remote | import('../storage/verify').Challenge>(
+                    'login',
+                    'POST',
+                    loginBody,
                   )
+                  const response =
+                    'ticket' in signed
+                      ? await (
+                          await import('../storage/verify')
+                        ).respond<Remote>('login', loginBody, signed)
+                      : signed
+                  const result = await remoteCache(response).catch(async (err) => {
+                    await api('logout', 'POST', undefined, response.id).catch(() => {})
+                    throw err
+                  })
                   if (result.key !== owner) {
                     await api('logout', 'POST', undefined, result.key)
                     throw Error('Sign in to the same account to retrieve your backup.')

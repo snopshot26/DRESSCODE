@@ -184,6 +184,7 @@ export function photoSuggestion(template?: Garment): Garment {
   return {
     ...base,
     source: 'photo',
+    asset: template?.asset,
     name: template ? suggestedName(template) : '',
     warmth: template?.warmth ?? base.warmth,
     formal: template?.formal ?? base.formal,

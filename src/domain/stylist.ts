@@ -131,6 +131,7 @@ export function discoveries(v: Vault, edition?: Edition) {
     })
     .sort((a, b) => b.score - a.score)
 }
+import { wearAffinity } from './wearAffinity'
 function context(v: Vault, edition?: Edition) {
   const d = v.day,
     p = v.profile
@@ -148,6 +149,18 @@ function context(v: Vault, edition?: Edition) {
     )
     .sort((a, b) => a.date.localeCompare(b.date))
     .slice(-8)
+  // Transfer a small preference from confirmed pairs to new combinations.
+  const pairWeights = new Map<string, number>()
+  for (const entry of relevant) {
+    if (!['worn', 'changed'].includes(entry.status) || !['good', 'style'].includes(entry.feedback ?? ''))
+      continue
+    const ids = entry.actual ?? entry.items
+    for (let i = 0; i < ids.length; i++)
+      for (const other of ids.slice(i + 1)) {
+        const key = signature([ids[i], other])
+        pairWeights.set(key, (pairWeights.get(key) ?? 0) + (entry.feedback === 'good' ? 1 : -1))
+      }
+  }
   const history = comfortHistory(relevant, v.items)
   const shoeGoal =
     history.shoes && history.previousShoes !== undefined
@@ -188,6 +201,8 @@ function context(v: Vault, edition?: Edition) {
   // Keep this a preference so an explicit outfit (or a small closet) still works.
   const layerNeed = target < 2.5 ? 0 : low < 12 ? 0.4 : low < 20 && d.outside === 'long' ? 0.22 : 0
   return {
+    wear: wearAffinity(v),
+    pairWeights,
     taste: tasteScore(p),
     target,
     formality,
@@ -212,6 +227,14 @@ function itemScore(i: Garment, c: Context) {
     Math.abs(c.formality - i.formal) * 0.5 -
     Math.abs(wanted - i.warmth) * 0.35
   )
+}
+function pairAffinity(pieces: Garment[], c: Context) {
+  if (!c.pairWeights.size) return 0
+  let sum = 0
+  for (let i = 0; i < pieces.length; i++)
+    for (let j = i + 1; j < pieces.length; j++)
+      sum += c.pairWeights.get(signature([pieces[i].id, pieces[j].id])) ?? 0
+  return Math.max(-4, Math.min(4, sum))
 }
 function explain(pieces: Garment[], c: Context, trend?: Trend) {
   const { d, low } = c
@@ -306,6 +329,8 @@ function explain(pieces: Garment[], c: Context, trend?: Trend) {
       )
     notes.push('Check the weather before you head out.')
   }
+  if (pairAffinity(pieces, c) > 0)
+    notes.push('You rated pieces worn together in similar conditions positively.')
   if (!notes.length) {
     const accents = pieces.filter(accent)
     notes.push(
@@ -377,7 +402,9 @@ function evaluate(list: Garment[], c: Context) {
   const key = c.recent.size || c.disliked.size ? identity(list) : ''
   const repeat = c.recent.has(key)
   const score =
+    c.wear(list) +
     c.taste(list) +
+    pairAffinity(list, c) +
     comfort * 30 +
     (formal / list.length) * 25 +
     (affinity / list.length) * 20 +

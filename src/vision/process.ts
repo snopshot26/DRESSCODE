@@ -1,6 +1,6 @@
 import { imageSize } from 'image-size'
 import type { Color, Garment } from '../domain/model'
-import { mainColor } from './palette'
+import { garmentPalette, mainColor } from './palette'
 import { photoSuggestion } from '../domain/catalog'
 import { closeChoices, likelyPair, templateFor } from './suggestions'
 import { androidTask, hasNativeVision, releaseModels } from './android'
@@ -245,7 +245,10 @@ export class Vision {
         predictions = []
       }
     }
-    const color = detectColor(el, el !== raw),
+    const sample = canvas(48)
+    sample.drawImage(el, 0, 0, 48, 48)
+    const palette = garmentPalette(sample.getImageData(0, 0, 48, 48).data, 48, el !== raw)
+    const color = palette[0] ?? 'black',
       best = predictions[0]
     const options = closeChoices(predictions)
     const template = options.length ? templateFor(options[0]) : undefined
@@ -281,6 +284,7 @@ export class Vision {
         best.score - predictions[1].score < 0.009
       ),
       warning,
+      palette,
       candidates,
       masked: el !== raw,
       raw: toPhoto(raw),

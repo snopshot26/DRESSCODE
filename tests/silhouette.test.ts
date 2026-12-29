@@ -38,3 +38,18 @@ test('clipped heads and large tilt fail, detached arms do not inflate the torso'
   for (let y = 80; y < 165; y++) extended.fill(255, y * 320 + 64, y * 320 + 84)
   assert.equal(section(extractShape(extended, 0.6), 39).ratio, (88 * 0.6) / 280)
 })
+
+test('The fitting board maps narrow and wide photos into contained coordinates', async () => {
+  const { placeLayers } = await import('../src/vision/placement')
+  const { byAsset } = await import('../src/domain/catalog')
+  const pieces = [byAsset.oxford, byAsset.jeans, byAsset.sneakers]
+  const portrait = extractShape(sample(80), 0.6)
+  const wide = extractShape(sample(40), 1.2)
+  const [shirt, jeans, shoes] = placeLayers(portrait, pieces)
+  const [wideShirt, , wideShoes] = placeLayers(wide, pieces)
+  assert.equal(shirt[0], 50)
+  assert.ok(shirt[1] < jeans[1] && jeans[1] < shoes[1])
+  assert.ok(wideShirt[1] > shirt[1] && wideShoes[1] < shoes[1])
+  assert.ok(Math.abs(shirt[2] - 26.2) < 0.01)
+  assert.ok(Math.abs(wideShirt[3] / shirt[3] - 0.75 / 1.2) < 0.001)
+})

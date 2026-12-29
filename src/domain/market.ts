@@ -10,6 +10,20 @@ const code = z
   .regex(/^[\w-]{1,60}$/)
 const name = z.string().trim().min(1).max(80)
 const time = z.iso.datetime({ offset: true })
+export const marketSchema = z.object({
+  country: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{2}$/),
+  region: name.optional(),
+  currency: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{3}$/),
+})
+export type Market = z.infer<typeof marketSchema>
 export const stockSchema = z
   .object({
     partner: code,
@@ -19,12 +33,19 @@ export const stockSchema = z
     address: name,
     district: name,
     city: name,
+    country: marketSchema.shape.country.optional(),
+    region: name.optional(),
     asset: code.refine((s) => Object.prototype.hasOwnProperty.call(byAsset, s), 'Unknown template'),
     title: name,
+    brand: name.optional(),
+    productCode: code.optional(),
+    chestRange: z.string().max(24).optional(),
+    waistRange: z.string().max(24).optional(),
+    hipsRange: z.string().max(24).optional(),
     size: z.string().trim().min(1).max(16),
     sizeSystem: z.enum(['EU', 'UK', 'US', 'RU']).optional(),
     price: z.coerce.number().positive().max(100000),
-    currency: z.literal('AZN'),
+    currency: marketSchema.shape.currency,
     quantity: z.coerce.number().int().min(0).max(50000),
     observed: time,
     expires: time,
@@ -40,6 +61,10 @@ export const stockSchema = z
   )
 export type Stock = z.infer<typeof stockSchema>
 export type ShoppingFilters = {
+  country?: string
+  region?: string
+  currency?: string
+  alternative?: Garment
   budget: number
   size: string
   city: string
@@ -56,7 +81,15 @@ export function eligible(r: Stock, f: ShoppingFilters, now: number) {
   const eq = (a: string, b: string) => a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase()
   return (
     visible(r, now) &&
+    (r.country ?? 'AZ') === (f.country ?? 'AZ') &&
+    r.currency === (f.currency ?? 'AZN') &&
+    (!f.region || eq(f.region, r.region ?? '')) &&
     (!f.category || f.category === 'all' || byAsset[r.asset].slot === f.category) &&
+    (!f.alternative ||
+      (f.alternative.price !== undefined &&
+        r.currency === f.alternative.currency &&
+        r.price < f.alternative.price &&
+        byAsset[r.asset].slot === f.alternative.slot)) &&
     r.price <= f.budget &&
     (!f.size ||
       eq(f.size, r.size) ||
@@ -114,15 +147,48 @@ export function tryItem(v: Vault, candidate: Garment, anchor?: string) {
 }
 export function bestOffer(v: Vault, stock: Stock[], filters: ShoppingFilters, now: number) {
   if (!v.profile.offers || !v.items.length) return
-  const tested = new Set<string>()
-  for (const r of stock
-    .filter((r) => eligible(r, filters, now) && !v.profile.hiddenOffers.includes(r.campaign))
-    .sort((a, b) => a.price - b.price)) {
-    if (tested.has(r.asset)) continue
-    tested.add(r.asset)
-    const match = tryItem(v, byAsset[r.asset], filters.anchor)
-    if (!match.analogue && match.looks.length) return { offer: r, looks: match.looks }
+  // Evaluate each distinct template once. Fee, campaign budget and social popularity
+  // never enter the ranking. Prices are comparable only inside the selected currency.
+  const candidates = new Map<string, Stock>()
+  for (const row of stock) {
+    if (!eligible(row, filters, now) || v.profile.hiddenOffers.includes(row.campaign)) continue
+    const prev = candidates.get(row.asset)
+    if (!prev || row.price < prev.price) candidates.set(row.asset, row)
   }
+  let best:
+    | { offer: Stock; looks: ReturnType<typeof tryItem>['looks']; score: number; reason: string }
+    | undefined
+  for (const offer of candidates.values()) {
+    const item = byAsset[offer.asset]
+    const { looks, analogue } = tryItem(v, item, filters.anchor)
+    if (analogue || !looks.length) continue
+    const pairs = new Set(
+      looks.flatMap((l) => l.pieces.filter((i) => i.id !== 'new-' + item.id).map((i) => i.id)),
+    )
+    const similar = filters.alternative
+    const affinity = similar
+      ? (item.color === similar.color ? 5 : 0) +
+        (item.asset === similar.asset ? 6 : 0) -
+        Math.abs(item.formal - similar.formal) -
+        Math.abs(item.warmth - similar.warmth)
+      : 0
+    const score =
+      affinity +
+      Math.max(...looks.map((l) => l.score)) +
+      4 * (looks.length - 1) +
+      Math.min(6, pairs.size)
+    if (best && (score < best.score || (score === best.score && offer.price >= best.offer.price)))
+      continue
+    const reason =
+      'Pairs with ' +
+      pairs.size +
+      (pairs.size === 1 ? ' piece' : ' pieces') +
+      ' you own across ' +
+      looks.length +
+      (looks.length === 1 ? ' outfit.' : ' outfits.')
+    best = { offer, looks, score, reason }
+  }
+  return best
 }
 export function sampleStock(now: number): Stock[] {
   const defaults = {

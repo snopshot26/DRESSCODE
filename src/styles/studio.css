@@ -1,0 +1,75 @@
+.studio,
+.dc-thread {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dc-panel {
+  background: var(--paper, #fffdf9);
+  border: 1px solid #88786e40;
+  border-radius: 20px;
+  padding: clamp(16px, 3vw, 28px);
+  min-width: 0;
+}
+.dc-panel p,
+.dc-thread p {
+  line-height: 1.55;
+  margin: 10px 0;
+}
+.dc-panel summary,
+.dc-thread summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 8px 0;
+}
+.dc-line,
+.dc-fields {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.dc-line {
+  justify-content: space-between;
+  border-bottom: 1px solid #88786e40;
+  padding: 10px 0;
+}
+.dc-week {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 14px;
+}
+.dc-week .look-art,
+.dc-thread .look-art {
+  position: relative;
+  height: 196px;
+  padding: 10px;
+  overflow: hidden;
+}
+.dc-week .look-art .collage,
+.dc-thread .look-art .collage {
+  max-width: 174px;
+}
+.dc-panel .field,
+.dc-thread .field {
+  min-width: 0;
+  max-width: 100%;
+  margin: 6px 0;
+}
+.dc-panel a {
+  color: inherit;
+  text-decoration: underline;
+}
+.dc-thread {
+  margin: 12px 0;
+}
+.dc-thread blockquote {
+  margin: 0;
+  border-left: 2px solid #88786e60;
+  padding-left: 12px;
+}
+.dc-thread input:not([type='checkbox']),
+.dc-thread select {
+  max-width: 100%;
+}
